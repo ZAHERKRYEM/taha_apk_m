@@ -1,0 +1,72 @@
+# ══════════════════════════════════════════════════════════════
+#  بناء APK تطبيق المدير — مسجد طه
+#  ────────────────────────────────────────────────────────────
+#  يعمل تلقائياً مع كل دفع (push) إلى main/master، أو يدوياً من
+#  تبويب Actions ← Run workflow، وعند دفع وسم إصدار (v…) يُنشئ
+#  GitHub Release ويرفق الـAPK به جاهزاً للتوزيع.
+#
+#  ملاحظة: هذا الملف يفترض أن محتوى taha_teacher_app هو جذر
+#  المستودع. إن رفعته داخل مجلد فرعي من مستودع الموقع أضف
+#  working-directory: taha_teacher_app لكل خطوة run، وdefaults:
+#    run:
+#      working-directory: taha_teacher_app
+# ══════════════════════════════════════════════════════════════
+
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch: {}     # تشغيل يدوي من تبويب Actions
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  build:
+    name: بناء نسخة الإصدار
+    runs-on: ubuntu-latest
+    steps:
+      - name: جلب الكود
+        uses: actions/checkout@v4
+
+      - name: تهيئة Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: تهيئة Flutter 3.38.10 (نفس نسخة التطوير)
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.38.10
+          channel: stable
+          cache: true
+
+      - name: جلب الحزم
+        run: flutter pub get
+
+      - name: فحص التحليل
+        run: flutter analyze --no-fatal-infos
+
+      - name: تشغيل الاختبارات
+        run: flutter test
+
+      - name: بناء APK نسخة الإصدار
+        run: flutter build apk --release
+
+      - name: رفع الـAPK كأثر بناء (Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: taha-admin-app-apk
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: إنشاء Release وإرفاق الـAPK (عند دفع وسم v…)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/app/outputs/flutter-apk/app-release.apk
+          generate_release_notes: true
