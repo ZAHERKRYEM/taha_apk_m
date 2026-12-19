@@ -199,7 +199,7 @@ class AdminApi implements RecitationApi {
       throw ApiException(body['error'] as String? ?? 'انتهت الجلسة، أعد الدخول.', statusCode: 401);
     }
     if (body['ok'] != true) {
-      throw ApiException(body['error'] as String? ?? 'حدث خطأ غير متوقع.', statusCode: r.statusCode);
+      throw ApiException(body['error'] as String? ?? body['msg'] as String? ?? 'حدث خطأ غير متوقع.', statusCode: r.statusCode);
     }
     return body;
   }
