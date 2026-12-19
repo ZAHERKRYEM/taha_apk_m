@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'Dubai';
+  src: url('/assets/fonts/DUBAI-REGULAR.TTF') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dubai';
+  src: url('/assets/fonts/DUBAI-MEDIUM.TTF') format('truetype');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Dubai';
+  src: url('/assets/fonts/DUBAI-MEDIUM.TTF') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --color-primary: #B17F4A;
+  --color-primary-dark: #8C5F33;
+  --color-primary-deep: #6E4A28;
+  --color-ink: #4A3420;
+  --color-bg: #FAF7F2;
+  --color-bg-alt: #F1E9DD;
+  --color-accent-light: #E8D5B7;
+  --color-muted: #9C8A71;
+
+  --color-success: #5A9367;
+  --color-success-bg: #E7F0E9;
+  --color-warning: #D9A441;
+  --color-warning-bg: #FAF0DC;
+  --color-error: #B5544B;
+  --color-error-bg: #F6E7E5;
+  --color-late: #C9752F;
+  --color-late-bg: #FBEBDD;
+
+  --font-sans: 'Dubai', system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  font-family: 'Dubai', system-ui, -apple-system, sans-serif;
+  background-color: #FAF7F2;
+  color: #4A3420;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: #FAF7F2;
+  color: #4A3420;
+  direction: rtl;
+}
+
+body {
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Subtle arch-pattern inspired background matching the site */
+  background-image: radial-gradient(rgba(177, 127, 74, 0.05) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.card-shadow {
+  box-shadow: 0 10px 30px -12px rgba(74, 52, 32, 0.25);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom thin scrollbars for horizontal pickers */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

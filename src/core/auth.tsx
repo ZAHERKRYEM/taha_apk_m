@@ -1,0 +1,210 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminApi, ApiException } from './api';
+import { AppUser, appUserToJson, isManager, parseAppUser, userCan } from './appModels';
+
+const K_SERVER = 'taha_server_url';
+const K_TOKEN = 'taha_token';
+const K_USER = 'taha_user';
+export const DEFAULT_SERVER_URL = 'https://taha-yas6.onrender.com';
+
+interface AuthContextValue {
+  ready: boolean;
+  serverUrl: string;
+  user: AppUser | null;
+  api: AdminApi | null;
+  isLoggedIn: boolean;
+  can: (cap: string) => boolean;
+  login: (server: string, username: string, password: string) => Promise<void>;
+  refreshMe: () => Promise<void>;
+  logout: () => void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function loadCachedUser(): AppUser | null {
+  try {
+    const raw = window.localStorage.getItem(K_USER);
+    if (!raw) return null;
+    return parseAppUser(JSON.parse(raw) as Record<string, unknown>);
+  } catch {
+    return null;
+  }
+}
+
+function saveUser(u: AppUser): void {
+  try {
+    window.localStorage.setItem(K_USER, JSON.stringify(appUserToJson(u)));
+  } catch {
+    // ignore
+  }
+}
+
+function clearToken(): void {
+  try {
+    window.localStorage.removeItem(K_TOKEN);
+    window.localStorage.removeItem(K_USER);
+  } catch {
+    // ignore
+  }
+}
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [ready, setReady] = useState(false);
+  const [serverUrl, setServerUrl] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem(K_SERVER)?.trim();
+      return saved ? saved : DEFAULT_SERVER_URL;
+    } catch {
+      return DEFAULT_SERVER_URL;
+    }
+  });
+  const [user, setUser] = useState<AppUser | null>(null);
+  const apiRef = useRef<AdminApi | null>(null);
+  const [apiState, setApiState] = useState<AdminApi | null>(null);
+
+  const logout = useCallback(() => {
+    apiRef.current = null;
+    setApiState(null);
+    setUser(null);
+    clearToken();
+  }, []);
+
+  const makeApi = useCallback(
+    (url: string, token: string | null) => {
+      const api = new AdminApi(url, token);
+      api.onUnauthorized = () => {
+        window.queueMicrotask(() => {
+          apiRef.current = null;
+          setApiState(null);
+          setUser(null);
+          clearToken();
+        });
+      };
+      return api;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      let savedServer = DEFAULT_SERVER_URL;
+      let token: string | null = null;
+      try {
+        savedServer = window.localStorage.getItem(K_SERVER)?.trim() || DEFAULT_SERVER_URL;
+        token = window.localStorage.getItem(K_TOKEN);
+      } catch {
+        // ignore
+      }
+      if (!active) return;
+      setServerUrl(savedServer);
+      if (!token) {
+        setReady(true);
+        return;
+      }
+      const api = makeApi(savedServer, token);
+      try {
+        const me = await api.me();
+        if (!active) return;
+        if (!isManager(me)) {
+          clearToken();
+        } else {
+          apiRef.current = api;
+          setApiState(api);
+          setUser(me);
+          saveUser(me);
+        }
+      } catch (e) {
+        if (!active) return;
+        if (e instanceof ApiException && e.unauthorized) {
+          clearToken();
+        } else {
+          const cached = loadCachedUser();
+          if (cached && isManager(cached)) {
+            apiRef.current = api;
+            setApiState(api);
+            setUser(cached);
+          }
+        }
+      } finally {
+        if (active) setReady(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [makeApi]);
+
+  const login = useCallback(
+    async (server: string, username: string, password: string) => {
+      const url = server.trim() || DEFAULT_SERVER_URL;
+      const api = new AdminApi(url);
+      const r = await api.login(username, password);
+      if (!isManager(r.user)) {
+        throw new ApiException(`هذا التطبيق للمدير فقط. حسابك (${r.user.roleLabel}) لا يملك صلاحيات الإدارة.`, 403);
+      }
+      api.token = r.token;
+      api.onUnauthorized = () => {
+        window.queueMicrotask(() => {
+          apiRef.current = null;
+          setApiState(null);
+          setUser(null);
+          clearToken();
+        });
+      };
+      apiRef.current = api;
+      setServerUrl(url);
+      setApiState(api);
+      setUser(r.user);
+      try {
+        window.localStorage.setItem(K_SERVER, url);
+        window.localStorage.setItem(K_TOKEN, r.token);
+      } catch {
+        // ignore
+      }
+      saveUser(r.user);
+    },
+    [],
+  );
+
+  const refreshMe = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api) return;
+    try {
+      const me = await api.me();
+      if (!isManager(me)) {
+        logout();
+        return;
+      }
+      setUser(me);
+      saveUser(me);
+    } catch {
+      // keep existing capabilities if offline
+    }
+  }, [logout]);
+
+  const can = useCallback((cap: string) => userCan(user, cap), [user]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      ready,
+      serverUrl,
+      user,
+      api: apiState,
+      isLoggedIn: !!apiState && !!user,
+      can,
+      login,
+      refreshMe,
+      logout,
+    }),
+    [ready, serverUrl, user, apiState, can, login, refreshMe, logout],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+};
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
+}
