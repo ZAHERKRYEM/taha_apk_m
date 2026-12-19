@@ -28,6 +28,15 @@ class AppUser {
   /// هذا التطبيق للمدير: يلزم أن يملك إدارة الطلاب والحلقات معاً.
   bool get isManager => can('students.manage') && can('circles.manage');
 
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'username': username,
+        'name': name,
+        'role': role,
+        'role_label': roleLabel,
+        'capabilities': capabilities.toList(),
+      };
+
   factory AppUser.fromJson(Map<String, dynamic> j) => AppUser(
         id: _int(j['id']),
         username: (j['username'] as String?) ?? '',

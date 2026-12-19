@@ -38,6 +38,10 @@ class _RecitationSheetState extends State<RecitationSheet> {
   final _notes = TextEditingController();
   RecitationEntry? _editing; // السجل الجاري تعديله
   int? _lastPage; // آخر صفحة وصلها الطالب
+  int? _fraction; // ربع/نصف/ثلاثة أرباع لصفحة واحدة (null = صفحة كاملة)
+  int? _partnerId; // زميل يسرد معه (اختياري)
+  bool _partnerTouched = false;
+  List<CircleMate> _mates = [];
   List<RecitationEntry> _records = [];
   bool _loading = true;
   String? _error;
@@ -55,15 +59,63 @@ class _RecitationSheetState extends State<RecitationSheet> {
     super.dispose();
   }
 
+  static const _fractionLabels = {1: 'ربع صفحة', 2: 'نصف صفحة', 3: 'ثلاثة أرباع صفحة'};
+
+  /// الصفحة الناقصة الأخيرة في «الحفظ الجديد» (يشترط الخادم إكمالها قبل الانتقال لما بعدها).
+  ({int page, int remaining})? _computePartial() {
+    final done = <int, int>{};
+    for (final r in _records) {
+      if (r.kind != RecKind.newMemorization || r.mode != RecMode.pages || r.partnerRole == 'listener' || r.fromPage == null) continue;
+      final fp = r.fromPage!, tp = r.toPage ?? fp;
+      final fr = r.fraction;
+      if (fr != null && _fractionLabels.containsKey(fr) && fp == tp) {
+        final v = (done[fp] ?? 0) + fr;
+        done[fp] = v > 4 ? 4 : v;
+      } else {
+        for (var pg = fp; pg <= tp; pg++) {
+          done[pg] = 4;
+        }
+      }
+    }
+    if (done.isEmpty) return null;
+    final last = done.keys.reduce((a, b) => a > b ? a : b);
+    final d = done[last]!;
+    return d >= 4 ? null : (page: last, remaining: 4 - d);
+  }
+
+  /// يقترح الموضع التالي: إكمال الصفحة الناقصة أولاً، وإلا الصفحة بعد آخر صفحة مسمّعة.
+  void _applySuggestion() {
+    if (_editing != null || _kind != RecKind.newMemorization || _mode != RecMode.pages) return;
+    final partial = _computePartial();
+    setState(() {
+      if (partial != null) {
+        _fromPage = partial.page;
+        _toPage = partial.page;
+        _fraction = partial.remaining;
+      } else if (_lastPage != null && _lastPage! < kLastPage) {
+        _fromPage = _lastPage! + 1;
+        _toPage = _fromPage;
+        _fraction = null;
+      }
+    });
+  }
+
   Future<void> _load() async {
     try {
-      final list = await widget.api.studentRecitations(widget.studentId);
-      if (mounted) {
-        setState(() {
-          _records = list;
-          _loading = false;
-          _error = null;
-        });
+      final o = await widget.api.recitationsOverview(widget.studentId);
+      if (!mounted) return;
+      setState(() {
+        _records = o.records;
+        _lastPage = o.lastPage;
+        _loading = false;
+        _error = null;
+      });
+      _applySuggestion();
+      if (_mates.isEmpty && o.circleId != null) {
+        try {
+          final m = await widget.api.circleMates(o.circleId!, exceptStudentId: widget.studentId);
+          if (mounted) setState(() => _mates = m);
+        } catch (_) {/* الزميل اختياري: نتجاهل الفشل */}
       }
     } on ApiException catch (e) {
       if (mounted) {
@@ -128,7 +180,8 @@ class _RecitationSheetState extends State<RecitationSheet> {
     }
     final (fs, fa) = pageStart(_fromPage);
     final (ts, ta) = pageEnd(_toPage);
-    return formatRange(fs, fa, ts, ta);
+    final frac = (_fraction != null && _fromPage == _toPage) ? ' — ${_fractionLabels[_fraction] ?? ''}' : '';
+    return '${formatRange(fs, fa, ts, ta)}$frac';
   }
 
   // ── الحفظ/التعديل/الحذف ──
@@ -150,6 +203,8 @@ class _RecitationSheetState extends State<RecitationSheet> {
           surah: _mode == RecMode.surah ? _surah : null,
           grade: _grade,
           notes: _notes.text,
+          fraction: _fraction,
+          partnerId: _partnerId,
         );
       } else {
         await widget.api.updateRecitation(
@@ -162,6 +217,9 @@ class _RecitationSheetState extends State<RecitationSheet> {
           surah: _mode == RecMode.surah ? _surah : null,
           grade: _grade,
           notes: _notes.text,
+          fraction: _fraction,
+          partnerId: _partnerId,
+          partnerTouched: _partnerTouched,
         );
       }
       if (mounted) {
@@ -169,7 +227,7 @@ class _RecitationSheetState extends State<RecitationSheet> {
           _busy = false;
           _resetForm();
         });
-        await _load();
+        await _load(); // يحدّث آخر صفحة ثم يقترح الموضع التالي
       }
     } on ApiException catch (e) {
       setState(() {
@@ -192,11 +250,12 @@ class _RecitationSheetState extends State<RecitationSheet> {
       _surahOrdinal = null;
       _mode = RecMode.pages;
       _kind = RecKind.newMemorization;
-      if (_lastPage != null && _lastPage! < kLastPage) {
-        _fromPage = _lastPage! + 1; // تكملة من آخر صفحة
-      }
+      _fraction = null;
+      _partnerId = null;
+      _partnerTouched = false;
       _toPage = _fromPage;
     });
+    _applySuggestion();
   }
 
   void _editEntry(RecitationEntry rec) {
@@ -210,6 +269,9 @@ class _RecitationSheetState extends State<RecitationSheet> {
       _surahOrdinal = rec.surah != null ? surahPageOrdinal(rec.surah!, _fromPage) : null;
       _grade = rec.grade;
       _notes.text = rec.notes;
+      _fraction = rec.fraction;
+      _partnerId = rec.partnerRole == 'reciter' ? rec.partnerId : null;
+      _partnerTouched = false;
     });
   }
 
@@ -394,6 +456,17 @@ class _RecitationSheetState extends State<RecitationSheet> {
             ),
             _stepper(Icons.add_rounded, () => setState(() { _toPage = (_toPage + 1).clamp(_fromPage, kLastPage); })),
           ]),
+          if (_fromPage == _toPage) ...[
+            const SizedBox(height: 10),
+            _sectionLabel('جزء الصفحة'),
+            Row(children: [
+              Expanded(child: _chip('كاملة', _fraction == null, () => setState(() => _fraction = null), small: true)),
+              for (final e in _fractionLabels.entries) ...[
+                const SizedBox(width: 6),
+                Expanded(child: _chip(e.key == 3 ? '¾' : e.key == 2 ? '½' : '¼', _fraction == e.key, () => setState(() => _fraction = e.key), small: true)),
+              ],
+            ]),
+          ],
         ],
 
         // ── ملخص المقطع ──
@@ -419,6 +492,28 @@ class _RecitationSheetState extends State<RecitationSheet> {
             ],
           ]),
         ),
+
+        // ── يسرد مع (اختياري) ──
+        if (_editing == null || _editing!.partnerRole != 'listener') ...[
+          const SizedBox(height: 10),
+          _sectionLabel('يسرد مع (اختياري)'),
+          DropdownButtonFormField<int?>(
+            key: ValueKey('partner-${_editing?.id}-$_partnerId'),
+            initialValue: _partnerId,
+            isExpanded: true,
+            decoration: const InputDecoration(hintText: 'بدون زميل'),
+            items: [
+              const DropdownMenuItem<int?>(value: null, child: Text('بدون زميل')),
+              for (final m in _mates) DropdownMenuItem<int?>(value: m.id, child: Text(m.name, overflow: TextOverflow.ellipsis)),
+              if (_partnerId != null && !_mates.any((m) => m.id == _partnerId))
+                DropdownMenuItem<int?>(value: _partnerId, child: Text(_editing?.partnerName.isNotEmpty == true ? _editing!.partnerName : 'الزميل الحالي')),
+            ],
+            onChanged: (v) => setState(() {
+              _partnerId = v;
+              _partnerTouched = true;
+            }),
+          ),
+        ],
 
         // ── الملاحظات ──
         const SizedBox(height: 10),
@@ -486,7 +581,7 @@ class _RecitationSheetState extends State<RecitationSheet> {
                     ),
                 ]),
                 const SizedBox(height: 3),
-                Text('${r.kind.label} • ${r.date}${r.notes.isEmpty ? '' : ' • ${r.notes}'}',
+                Text('${r.kind.label} • ${r.date}${r.partnerName.isEmpty ? '' : (r.partnerRole == 'listener' ? ' • سُرد له: ${r.partnerName}' : ' • سرد مع ${r.partnerName}')}${r.notes.isEmpty ? '' : ' • ${r.notes}'}',
                     style: const TextStyle(fontSize: 11.5, color: AppColors.muted)),
                 Row(children: [
                   const Spacer(),

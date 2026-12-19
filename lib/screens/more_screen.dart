@@ -4,7 +4,10 @@ import '../core/auth.dart';
 import '../core/util.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'circles_admin_screen.dart';
+import 'courses_admin_screen.dart';
 import 'lists_screen.dart';
+import 'teachers_admin_screen.dart';
 
 /// «المزيد»: بيانات الحساب وبقية الصفحات حسب القدرات، وتسجيل الخروج.
 class MoreScreen extends StatelessWidget {
@@ -31,8 +34,9 @@ class MoreScreen extends StatelessWidget {
           ]),
         ),
         const SectionTitle('الصفحات'),
-        if (u.can('teachers.read')) _Tile(Icons.person_pin_rounded, 'الأساتذة', () => open(ReadOnlyListScreen.teachers(auth))),
-        if (u.can('courses.read')) _Tile(Icons.school_rounded, 'الدورات', () => open(ReadOnlyListScreen.courses(auth))),
+        if (u.can('circles.manage')) _Tile(Icons.groups_rounded, 'إدارة الحلقات', () => open(CirclesAdminScreen(auth: auth))),
+        if (u.can('teachers.read')) _Tile(Icons.person_pin_rounded, u.can('teachers.manage') ? 'إدارة الأساتذة' : 'الأساتذة', () => open(u.can('teachers.manage') ? TeachersAdminScreen(auth: auth) : ReadOnlyListScreen.teachers(auth))),
+        if (u.can('courses.read')) _Tile(Icons.school_rounded, u.can('courses.manage') ? 'إدارة الدورات' : 'الدورات', () => open(u.can('courses.manage') ? CoursesAdminScreen(auth: auth) : ReadOnlyListScreen.courses(auth))),
         const SectionTitle('الحساب'),
         _Tile(Icons.dns_outlined, 'الخادم', null, subtitle: auth.serverUrl),
         _Tile(

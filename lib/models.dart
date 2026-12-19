@@ -313,6 +313,9 @@ class RecitationEntry {
   final RecGrade? grade;
   final String notes;
   final int ayahCount;
+  final int? fraction; // 1=ربع، 2=نصف، 3=ثلاثة أرباع (لصفحة واحدة فقط)
+  final int? partnerId;
+  final String partnerName, partnerRole; // partnerRole: reciter (سرد مع) | listener (سُرد له)
 
   const RecitationEntry({
     required this.id,
@@ -328,6 +331,10 @@ class RecitationEntry {
     required this.grade,
     required this.notes,
     required this.ayahCount,
+    this.fraction,
+    this.partnerId,
+    this.partnerName = '',
+    this.partnerRole = '',
   });
 
   factory RecitationEntry.fromJson(Map<String, dynamic> j) => RecitationEntry(
@@ -344,5 +351,9 @@ class RecitationEntry {
         grade: recGradeFromValue(j['grade'] as String?),
         notes: ((j['notes'] as String?) ?? '').replaceFirst(RegExp(r'^\[uid:[^\]]*\]\s*'), ''),
         ayahCount: (j['ayah_count'] as num?)?.toInt() ?? 0,
+        fraction: (j['fraction'] as num?)?.toInt(),
+        partnerId: (j['partner_id'] as num?)?.toInt(),
+        partnerName: (j['partner_name'] as String?) ?? '',
+        partnerRole: (j['partner_role'] as String?) ?? '',
       );
 }

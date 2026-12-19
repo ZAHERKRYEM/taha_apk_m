@@ -35,6 +35,26 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle   # يحفظ مكتبات Gradle بين البناءات فيقل التحميل ويقل 429
+
+      - name: مرآة Maven لكل مشاريع Gradle (تشمل أدوات Flutter)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'EOF2'
+          beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          allprojects {
+            buildscript.repositories {
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+            repositories {
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+            }
+          }
+          EOF2
 
       - name: تهيئة Flutter 3.38.10 (نفس نسخة التطوير)
         uses: subosito/flutter-action@v2
@@ -53,7 +73,12 @@ jobs:
         run: flutter test
 
       - name: بناء APK نسخة الإصدار
-        run: flutter build apk --release
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release && exit 0
+            echo "فشلت المحاولة $i — ننتظر ثم نعيد"; sleep $((i*60))
+          done
+          exit 1
 
       - name: رفع الـAPK كأثر بناء (Artifact)
         uses: actions/upload-artifact@v4

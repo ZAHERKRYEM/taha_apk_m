@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,6 +11,7 @@ import 'app_models.dart';
 class AuthState extends ChangeNotifier {
   static const _kServer = 'taha_server_url';
   static const _kToken = 'taha_token';
+  static const _kUser = 'taha_user'; // آخر بيانات حساب حقيقية من الخادم (للعمل دون اتصال)
   static const defaultServerUrl = 'https://taha-yas6.onrender.com';
 
   String serverUrl = defaultServerUrl;
@@ -35,17 +38,21 @@ class AuthState extends ChangeNotifier {
       }
       _api = api;
       user = me;
+      await _saveUser(me);
     } on ApiException catch (e) {
       if (e.unauthorized) {
         await _clearToken();
         api.dispose();
       } else {
-        // لا اتصال الآن: نُبقي الجلسة؛ ستُحدَّث القدرات عند أول طلب ناجح.
-        _api = api;
-        user = AppUser(id: 0, username: '', name: 'المدير', role: 'admin', roleLabel: 'إداري', capabilities: const {
-          'circles.read', 'attendance.write', 'students.read', 'students.contacts', 'students.edit', 'recitation.write',
-          'sabr.read', 'stats.read', 'absentees.read', 'courses.read', 'teachers.read', 'students.manage', 'circles.manage',
-        });
+        // لا اتصال الآن: نستعمل آخر قدرات **حقيقية** حفظناها من الخادم، لا قائمة مفترضة.
+        // وإن لم توجد (أول دخول ثم انقطاع) لا نمنح شيئاً ونعيد المستخدم لشاشة الدخول.
+        final cached = await _loadCachedUser();
+        if (cached != null && cached.isManager) {
+          _api = api;
+          user = cached;
+        } else {
+          api.dispose();
+        }
       }
     }
   }
@@ -74,6 +81,7 @@ class AuthState extends ChangeNotifier {
       final p = await SharedPreferences.getInstance();
       await p.setString(_kServer, url);
       await p.setString(_kToken, r.token);
+      await _saveUser(r.user);
       notifyListeners();
     } catch (_) {
       if (!identical(_api, api)) api.dispose();
@@ -92,6 +100,7 @@ class AuthState extends ChangeNotifier {
         return;
       }
       user = me;
+      await _saveUser(me);
       notifyListeners();
     } on ApiException {
       // تجاهل: نبقى على القدرات الحالية
@@ -110,5 +119,22 @@ class AuthState extends ChangeNotifier {
   Future<void> _clearToken() async {
     final p = await SharedPreferences.getInstance();
     await p.remove(_kToken);
+    await p.remove(_kUser);
+  }
+
+  Future<void> _saveUser(AppUser u) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kUser, jsonEncode(u.toJson()));
+  }
+
+  Future<AppUser?> _loadCachedUser() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final raw = p.getString(_kUser);
+      if (raw == null || raw.isEmpty) return null;
+      return AppUser.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
   }
 }

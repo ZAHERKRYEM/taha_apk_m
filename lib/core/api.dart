@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../models.dart';
 import 'app_models.dart';
+import 'stats_models.dart';
 
 /// استثناء برسالة عربية جاهزة للعرض.
 class ApiException implements Exception {
@@ -43,6 +44,30 @@ String describeNetworkError(Object e) {
   return 'تعذّر الاتصال بالخادم — تحقق من الإنترنت والعنوان.';
 }
 
+/// سجل التسميع + آخر صفحة وصلها الطالب (من `students/{id}/recitations/`).
+class RecitationsOverview {
+  final List<RecitationEntry> records;
+  final int? lastPage;
+  final int? circleId;
+  const RecitationsOverview(this.records, this.lastPage, this.circleId);
+}
+
+/// أستاذ (للاختيار).
+class TeacherRef {
+  final int id;
+  final String name;
+  final int circleCount;
+  final String phone; // يصل فقط لمن يملك teachers.manage
+  const TeacherRef(this.id, this.name, this.circleCount, [this.phone = '']);
+}
+
+/// زميل في الحلقة يصلح شريكاً في السرد.
+class CircleMate {
+  final int id;
+  final String name;
+  const CircleMate(this.id, this.name);
+}
+
 /// واجهة التسميع التي تحتاجها نافذة التسميع (يطبّقها AdminApi).
 abstract class RecitationApi {
   Future<RecitationEntry> addRecitation({
@@ -56,6 +81,8 @@ abstract class RecitationApi {
     RecGrade? grade,
     String? notes,
     String? clientUid,
+    int? fraction,
+    int? partnerId,
   });
 
   Future<RecitationEntry> updateRecitation({
@@ -68,10 +95,15 @@ abstract class RecitationApi {
     int? surah,
     RecGrade? grade,
     String? notes,
+    int? fraction,
+    int? partnerId,
+    bool partnerTouched = false,
   });
 
   Future<void> deleteRecitation(int id);
   Future<List<RecitationEntry>> studentRecitations(int studentId, {int limit = 30});
+  Future<RecitationsOverview> recitationsOverview(int studentId, {int limit = 200});
+  Future<List<CircleMate>> circleMates(int circleId, {required int exceptStudentId});
 }
 
 /// عميل واجهة التطبيق الموحَّدة `/api/app/v1/`.
@@ -266,6 +298,7 @@ class AdminApi implements RecitationApi {
     RecGrade? grade,
     String? notes,
     String? clientUid,
+    int? fraction,
   }) =>
       {
         'date': date,
@@ -273,6 +306,8 @@ class AdminApi implements RecitationApi {
         'mode': mode.value,
         'from_page': fromPage,
         'to_page': toPage ?? fromPage,
+        // الكسر يصح لصفحة واحدة بالصفحات فقط (يرفضه الخادم غير ذلك)
+        if (fraction != null && mode == RecMode.pages && (toPage ?? fromPage) == fromPage) 'fraction': fraction,
         if (surah != null) 'surah': surah,
         if (grade != null) 'grade': grade.value,
         if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
@@ -291,12 +326,15 @@ class AdminApi implements RecitationApi {
     RecGrade? grade,
     String? notes,
     String? clientUid,
+    int? fraction,
+    int? partnerId,
   }) async {
     final body = await post(
       'recitations/add/',
       {
         'student_id': studentId,
-        ..._recitationBody(date: date, kind: kind, mode: mode, fromPage: fromPage, toPage: toPage, surah: surah, grade: grade, notes: notes, clientUid: clientUid),
+        ..._recitationBody(date: date, kind: kind, mode: mode, fromPage: fromPage, toPage: toPage, surah: surah, grade: grade, notes: notes, clientUid: clientUid, fraction: fraction),
+        if (partnerId != null) 'partner_id': partnerId,
       },
       clientUid != null, // إعادة المحاولة آمنة فقط مع معرّف منع التكرار
     );
@@ -314,10 +352,15 @@ class AdminApi implements RecitationApi {
     int? surah,
     RecGrade? grade,
     String? notes,
+    int? fraction,
+    int? partnerId,
+    bool partnerTouched = false,
   }) async {
     final body = await post('recitations/update/', {
       'id': id,
-      ..._recitationBody(date: date, kind: kind, mode: mode, fromPage: fromPage, toPage: toPage, surah: surah, grade: grade, notes: notes),
+      ..._recitationBody(date: date, kind: kind, mode: mode, fromPage: fromPage, toPage: toPage, surah: surah, grade: grade, notes: notes, fraction: fraction),
+      // الخادم يُبقي الزميل كما هو إن غاب الحقل؛ نرسله فقط إن لمسه المستخدم ('' ⇒ إزالة الزميل).
+      if (partnerTouched) 'partner_id': partnerId ?? '',
     });
     return RecitationEntry.fromJson(body['recitation'] as Map<String, dynamic>);
   }
@@ -331,6 +374,137 @@ class AdminApi implements RecitationApi {
   Future<List<RecitationEntry>> studentRecitations(int studentId, {int limit = 30}) async {
     final body = await get('students/$studentId/recitations/', query: {'limit': '$limit'});
     return _list(body['recitations']).map(RecitationEntry.fromJson).toList();
+  }
+
+  @override
+  Future<RecitationsOverview> recitationsOverview(int studentId, {int limit = 200}) async {
+    final body = await get('students/$studentId/recitations/', query: {'limit': '$limit'});
+    final student = body['student'];
+    return RecitationsOverview(
+      _list(body['recitations']).map(RecitationEntry.fromJson).toList(),
+      (body['last_page'] as num?)?.toInt(),
+      student is Map<String, dynamic> ? (student['circle_id'] as num?)?.toInt() : null,
+    );
+  }
+
+  @override
+  Future<List<CircleMate>> circleMates(int circleId, {required int exceptStudentId}) async {
+    final page = await students(circleId: circleId, limit: 200);
+    return [for (final s in page.students) if (s.id != exceptStudentId) CircleMate(s.id, s.name)];
+  }
+
+  // ── إدارة الحلقات والأساتذة (circles.manage) ─────────────
+
+  /// الأساتذة (للاختيار عند ربطهم بحلقة).
+  Future<List<TeacherRef>> teachers() async {
+    final body = await get('teachers/');
+    return [
+      for (final t in _list(body['teachers']))
+        TeacherRef((t['id'] as num).toInt(), (t['name'] as String?) ?? '', (t['circle_count'] as num?)?.toInt() ?? 0,
+            (t['phone'] as String?) ?? ''),
+    ];
+  }
+
+  // ── إدارة الأساتذة (teachers.manage) ─────────────────────
+
+  Future<void> createTeacher({required String name, String phone = ''}) async {
+    await post('teachers/create/', {'name': name.trim(), 'phone': phone.trim()});
+  }
+
+  Future<void> updateTeacher(int id, {required String name, required String phone}) async {
+    await post('teachers/$id/update/', {'name': name.trim(), 'phone': phone.trim()});
+  }
+
+  /// يرفضه الخادم (409) إن كان الأستاذ مرتبطاً بحلقة أو دورة، والرسالة العربية تصل كما هي.
+  Future<void> deleteTeacher(int id) async {
+    await post('teachers/$id/delete/');
+  }
+
+  Future<void> createCircle({
+    required String name,
+    required int displayOrder,
+    String description = '',
+    int? teacherId,
+    String newTeacherName = '',
+    String whatsappInvite = '',
+  }) async {
+    await post('circles/create/', {
+      'name': name.trim(),
+      'description': description.trim(),
+      'display_order': displayOrder,
+      if (teacherId != null) 'teacher': teacherId,
+      if (newTeacherName.trim().isNotEmpty) 'new_teacher_name': newTeacherName.trim(),
+      if (whatsappInvite.trim().isNotEmpty) 'whatsapp_group_invite': whatsappInvite.trim(),
+    });
+  }
+
+  /// تعديل الاسم والوصف (والرابط إن أُرسل). الأستاذ يُربط عبر [setCircleTeacher].
+  Future<void> updateCircle(int id, {required String name, required String description, String? whatsappInvite}) async {
+    await post('circles/$id/update/', {
+      'name': name.trim(),
+      'description': description.trim(),
+      if (whatsappInvite != null && whatsappInvite.trim().isNotEmpty) 'whatsapp_group_invite': whatsappInvite.trim(),
+    });
+  }
+
+  Future<int> deleteCircle(int id) async {
+    final body = await post('circles/$id/delete/');
+    return (body['students_unassigned'] as num?)?.toInt() ?? 0;
+  }
+
+  /// يحفظ ترتيب عرض الحلقات (الأول ⇒ 1).
+  Future<void> reorderCircles(List<int> order) async {
+    await post('circles/reorder/', {'order': order}, true); // آمن للتكرار: الترتيب يُستبدل
+  }
+
+  /// mode: permanent (الأساسي) | temporary (بديل ليوم) | clear (إزالة الأساسي).
+  Future<void> setCircleTeacher(int circleId, {required String mode, int? teacherId, String newTeacherName = '', String? date}) async {
+    await post('circles/$circleId/teacher/', {
+      'mode': mode,
+      if (teacherId != null) 'teacher_id': teacherId,
+      if (newTeacherName.trim().isNotEmpty) 'new_teacher_name': newTeacherName.trim(),
+      if (date != null) 'date': date,
+    });
+  }
+
+  /// الإحصاءات العامة بفلاتر صفحة الإحصائيات (from/to/scope/who/sort/age_min/age_max).
+  Future<GeneralStats> generalStats({
+    String? from,
+    String? to,
+    String scope = 'all',
+    String who = 'both',
+    String sort = 'absence',
+    int? ageMin,
+    int? ageMax,
+  }) async {
+    final body = await get('stats/', query: {
+      if (from != null) 'from': from,
+      if (to != null) 'to': to,
+      'scope': scope,
+      'who': who,
+      'sort': sort,
+      if (ageMin != null) 'age_min': '$ageMin',
+      if (ageMax != null) 'age_max': '$ageMax',
+    });
+    return GeneralStats.fromJson(body);
+  }
+
+  // ── الدورات (courses.manage): الخادم يتيح الإضافة فقط حالياً ─────
+
+  Future<void> createCourse({
+    required String name,
+    String description = '',
+    List<int> teacherIds = const [],
+    String newTeacherName = '',
+    List<int> studentIds = const [],
+  }) async {
+    await post('courses/create/', {
+      'name': name.trim(),
+      'description': description.trim(),
+      'teachers': teacherIds,
+      'students': studentIds,
+      if (newTeacherName.trim().isNotEmpty) 'new_teacher_name': newTeacherName.trim(),
+    });
   }
 
   void dispose() => _http.close();

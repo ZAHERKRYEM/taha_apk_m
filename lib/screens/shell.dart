@@ -5,7 +5,7 @@ import '../theme.dart';
 import 'absentees_screen.dart';
 import 'home_screen.dart';
 import 'more_screen.dart';
-import 'stats_screen.dart';
+import 'stats_hub.dart';
 import 'students_screen.dart';
 
 class _Tab {
@@ -52,7 +52,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       if (u.can('circles.read')) _Tab('الرئيسية', Icons.home_rounded, (a) => HomeScreen(auth: a)),
       if (u.can('students.read')) _Tab('الطلاب', Icons.people_alt_rounded, (a) => StudentsScreen(auth: a)),
       if (u.can('absentees.read')) _Tab('الغائبون', Icons.person_off_rounded, (a) => AbsenteesScreen(auth: a)),
-      if (u.can('stats.read')) _Tab('الإحصاءات', Icons.bar_chart_rounded, (a) => StatsScreen(auth: a)),
+      if (u.can('stats.read')) _Tab('الإحصاءات', Icons.bar_chart_rounded, (a) => StatsHub(auth: a)),
       _Tab('المزيد', Icons.menu_rounded, (a) => MoreScreen(auth: a)),
     ];
   }
