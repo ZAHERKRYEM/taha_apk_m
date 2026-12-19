@@ -12,8 +12,6 @@ pluginManagement {
 
     repositories {
         google()
-        // مرآة Google لـ Maven Central: تتجاوز خطأ 429 على مشغّلات GitHub
-        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         gradlePluginPortal()
     }
