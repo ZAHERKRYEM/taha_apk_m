@@ -1,8 +1,11 @@
 import React from 'react';
 import {
   ChevronLeft,
+  ClipboardCheck,
+  Eye,
   GraduationCap,
   LogOut,
+  Phone,
   Server,
   Sparkles,
   User,
@@ -19,9 +22,12 @@ export type MoreDestination =
   | 'circles'
   | 'teachers'
   | 'teachers_readonly'
+  | 'teachers_daily'
   | 'courses'
   | 'courses_readonly'
   | 'assistant'
+  | 'phones'
+  | 'viewers'
   | 'accounts'
   | 'developer';
 
@@ -78,14 +84,20 @@ export const MoreScreen: React.FC<MoreScreenProps> = ({ onNavigate }) => {
             can('teachers.manage') ? 'إدارة الأساتذة' : 'الأساتذة',
             () => onNavigate(can('teachers.manage') ? 'teachers' : 'teachers_readonly'),
           )}
+        {can('teachers.attendance') &&
+          tile(<ClipboardCheck className="w-5 h-5" />, 'التفقد العام للأساتذة', () => onNavigate('teachers_daily'))}
         {can('courses.read') &&
           tile(
             <GraduationCap className="w-5 h-5" />,
             can('courses.manage') ? 'إدارة الدورات' : 'الدورات',
             () => onNavigate(can('courses.manage') ? 'courses' : 'courses_readonly'),
           )}
+        {can('phones.manage') &&
+          tile(<Phone className="w-5 h-5" />, 'أرقام الطلاب وواتساب', () => onNavigate('phones'))}
         {can('assistant.use') &&
           tile(<Sparkles className="w-5 h-5" />, 'المساعد الإحصائي', () => onNavigate('assistant'))}
+        {can('viewers.manage') &&
+          tile(<Eye className="w-5 h-5" />, 'حسابات المشاهدين', () => onNavigate('viewers'))}
         {can('accounts.manage') &&
           tile(<UserCog className="w-5 h-5" />, 'حسابات الأساتذة', () => onNavigate('accounts'))}
         {(can('developer.tools') || can('backup.send')) &&

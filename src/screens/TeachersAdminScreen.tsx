@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2, UserCheck } from 'lucide-react';
 import type { TeacherRef } from '../core/api';
 import { useAuth } from '../core/auth';
 import { errText } from '../core/util';
 import { useFeedback } from '../components/Feedback';
 import { AppCard, EmptyState, ErrorRetry, LoadingView, Modal, PageHeader, inputClass } from '../components/ui';
+import { TeacherProfileScreen } from './TeacherProfileScreen';
 
 export const TeachersAdminScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { api } = useAuth();
@@ -14,6 +15,7 @@ export const TeachersAdminScreen: React.FC<{ onBack: () => void }> = ({ onBack }
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
   const [menuTarget, setMenuTarget] = useState<TeacherRef | null>(null);
+  const [profileTarget, setProfileTarget] = useState<TeacherRef | null>(null);
   const [formState, setFormState] = useState<{ teacher: TeacherRef | null; name: string; phone: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -75,6 +77,16 @@ export const TeachersAdminScreen: React.FC<{ onBack: () => void }> = ({ onBack }
   const trimmed = q.trim();
   const list = teachers ? (trimmed ? teachers.filter((t) => t.name.includes(trimmed)) : teachers) : null;
 
+  if (profileTarget) {
+    return (
+      <TeacherProfileScreen
+        teacherId={profileTarget.id}
+        teacherName={profileTarget.name}
+        onBack={() => setProfileTarget(null)}
+      />
+    );
+  }
+
   return (
     <div className="min-h-full">
       <PageHeader
@@ -134,6 +146,18 @@ export const TeachersAdminScreen: React.FC<{ onBack: () => void }> = ({ onBack }
       {menuTarget && (
         <Modal title={menuTarget.name} onClose={() => setMenuTarget(null)}>
           <div className="divide-y divide-accent-light/60">
+            <button
+              type="button"
+              onClick={() => {
+                const t = menuTarget;
+                setMenuTarget(null);
+                setProfileTarget(t);
+              }}
+              className="w-full py-3 px-2 flex items-center gap-3 text-right hover:bg-bg-alt rounded-lg cursor-pointer"
+            >
+              <UserCheck className="w-5 h-5 text-primary-dark" />
+              <span className="text-sm font-medium text-ink">ملف الأستاذ والحضور</span>
+            </button>
             <button
               type="button"
               onClick={() => {

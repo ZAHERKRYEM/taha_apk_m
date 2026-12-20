@@ -62,12 +62,12 @@ export const StudentsScreen: React.FC<StudentsScreenProps> = ({
   }, [query]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api || !can('circles.read')) return;
     api
       .circles()
       .then(setCircles)
       .catch(() => {});
-  }, [api, refreshKey]);
+  }, [api, can, refreshKey]);
 
   const load = useCallback(
     async (reset = false) => {

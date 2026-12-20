@@ -15,7 +15,7 @@ const store = new Map<string, string>();
 
 import { kSurahs, kLastPage, pageStart, pageEnd, pageOf, surahPages, formatRange, surahPageOrdinal } from '../src/quran';
 import { AttStatus, parseRecitationEntry, parseStudentsSheet } from '../src/models';
-import { isManager, parseAppUser, parseStudentsPage } from '../src/core/appModels';
+import { hasAppAccess, isManager, parseAppUser, parseStudentsPage } from '../src/core/appModels';
 import { isoDate, parseIsoDate, addDays, prettyDate } from '../src/core/util';
 import { PendingQueue } from '../src/core/pendingQueue';
 import { AdminApi, ApiException } from '../src/core/api';
@@ -116,3 +116,24 @@ test('AdminApi rejects non-http(s) server URLs cleanly', async () => {
   const api = new AdminApi('javascript:alert(1)');
   await assert.rejects(() => api.ping(), (err: unknown) => err instanceof ApiException);
 });
+
+test('hasAppAccess grants access based on capabilities across all 5 roles and blocks empty capabilities', () => {
+  const developer = parseAppUser({ id: 1, role: 'developer', capabilities: ['developer.tools', 'assistant.use'] });
+  const admin = parseAppUser({ id: 2, role: 'admin', capabilities: ['circles.read', 'students.read', 'phones.manage'] });
+  const teacher = parseAppUser({ id: 3, role: 'teacher', capabilities: ['circles.read', 'students.read'] });
+  const teacherSabr = parseAppUser({ id: 4, role: 'teacher_sabr', capabilities: ['circles.read', 'sabr.add'] });
+  const viewer = parseAppUser({ id: 5, role: 'viewer', capabilities: ['students.read', 'stats.read'] });
+  const viewersAdmin = parseAppUser({ id: 6, role: 'admin', capabilities: ['viewers.manage'] });
+  const dailyAttendance = parseAppUser({ id: 7, role: 'admin', capabilities: ['teachers.attendance'] });
+  const empty = parseAppUser({ id: 8, role: 'viewer', capabilities: [] });
+
+  assert.equal(hasAppAccess(developer), true);
+  assert.equal(hasAppAccess(admin), true);
+  assert.equal(hasAppAccess(teacher), true);
+  assert.equal(hasAppAccess(teacherSabr), true);
+  assert.equal(hasAppAccess(viewer), true);
+  assert.equal(hasAppAccess(viewersAdmin), true);
+  assert.equal(hasAppAccess(dailyAttendance), true);
+  assert.equal(hasAppAccess(empty), false);
+});
+

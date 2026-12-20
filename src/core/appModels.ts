@@ -27,6 +27,26 @@ export function isManager(user: AppUser | null | undefined): boolean {
   return userCan(user, 'students.manage') && userCan(user, 'circles.manage');
 }
 
+const APP_ACCESS_CAPS = [
+  'circles.read',
+  'students.read',
+  'stats.read',
+  'absentees.read',
+  'courses.read',
+  'teachers.read',
+  'teachers.attendance',
+  'assistant.use',
+  'phones.manage',
+  'viewers.manage',
+  'accounts.manage',
+  'developer.tools',
+  'backup.send',
+];
+
+export function hasAppAccess(user: AppUser | null | undefined): boolean {
+  return !!user && APP_ACCESS_CAPS.some((c) => user.capabilities.includes(c));
+}
+
 export function parseAppUser(j: JsonMap): AppUser {
   return {
     id: asInt(j.id),

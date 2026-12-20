@@ -17,7 +17,10 @@ import { CirclesAdminScreen } from './CirclesAdminScreen';
 import { TeachersAdminScreen } from './TeachersAdminScreen';
 import { CoursesAdminScreen } from './CoursesAdminScreen';
 import { AssistantScreen } from './AssistantScreen';
+import { PhonesScreen } from './PhonesScreen';
 import { TeacherAccountsScreen } from './TeacherAccountsScreen';
+import { TeachersDailyScreen } from './TeachersDailyScreen';
+import { ViewersScreen } from './ViewersScreen';
 import { DeveloperScreen } from './DeveloperScreen';
 
 type TabKey = 'home' | 'students' | 'absentees' | 'stats' | 'more';
@@ -189,12 +192,17 @@ export const AdminShell: React.FC = () => {
             return <TeachersAdminScreen onBack={popRoute} />;
           case 'teachers_readonly':
             return <ReadOnlyListScreen kind="teachers" onBack={popRoute} />;
+          case 'teachers_daily':
+            return <TeachersDailyScreen onBack={popRoute} />;
           case 'courses':
-            return <CoursesAdminScreen onBack={popRoute} />;
           case 'courses_readonly':
-            return <ReadOnlyListScreen kind="courses" onBack={popRoute} />;
+            return <CoursesAdminScreen onBack={popRoute} />;
+          case 'phones':
+            return <PhonesScreen onBack={popRoute} />;
           case 'assistant':
             return <AssistantScreen onBack={popRoute} />;
+          case 'viewers':
+            return <ViewersScreen onBack={popRoute} />;
           case 'accounts':
             return <TeacherAccountsScreen onBack={popRoute} />;
           case 'developer':

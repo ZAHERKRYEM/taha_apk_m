@@ -16,11 +16,13 @@ import {
   AbsenteesDay,
   AppUser,
   CircleSummary,
+  SabrItem,
   StudentProfile,
   StudentsPage,
   parseAbsenteesDay,
   parseAppUser,
   parseCircleSummary,
+  parseSabrItem,
   parseStudentProfile,
   parseStudentsPage,
 } from './appModels';
@@ -286,6 +288,82 @@ export class AdminApi {
     );
   }
 
+  async downloadFile(
+    path: string,
+    query: Record<string, string | undefined | null> | undefined,
+    fallbackFilename: string,
+  ): Promise<string> {
+    const url = this.buildUrl(path, query);
+    const headers: Record<string, string> = {};
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), AdminApi.attemptTimeoutMs);
+    let flagged = false;
+    const slowTimer = window.setTimeout(() => {
+      flagged = true;
+      slowRequests++;
+      setSlow(true);
+    }, 5000);
+    try {
+      const res = await fetch(url, { method: 'GET', headers, signal: controller.signal });
+      if (res.status === 401) {
+        this.onUnauthorized?.();
+        throw new ApiException('انتهت الجلسة، أعد الدخول.', 401);
+      }
+      if (!res.ok) {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('application/json')) {
+          try {
+            const errBody = (await res.json()) as JsonMap;
+            const msg = (errBody.error as string) || (errBody.msg as string);
+            if (msg) throw new ApiException(msg, res.status);
+          } catch (e) {
+            if (e instanceof ApiException) throw e;
+          }
+        }
+        throw new ApiException(`تعذّر تنزيل الملف (${res.status}).`, res.status);
+      }
+      const disp = res.headers.get('content-disposition') || '';
+      let filename = fallbackFilename;
+      const utfMatch = disp.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+      const plainMatch = disp.match(/filename\s*=\s*"?([^";]+)"?/i);
+      if (utfMatch?.[1]) {
+        try {
+          filename = decodeURIComponent(utfMatch[1].trim());
+        } catch {
+          filename = utfMatch[1].trim();
+        }
+      } else if (plainMatch?.[1]) {
+        filename = plainMatch[1].trim();
+      }
+      // Prevent any path characters in downloaded filename
+      filename = filename.replace(/[/\\]/g, '_') || fallbackFilename;
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+      return filename;
+    } catch (e) {
+      if (e instanceof ApiException) throw e;
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        throw new ApiException('انتهت مهلة تنزيل الملف — حاول مجدداً.');
+      }
+      throw new ApiException(describeNetworkError(e));
+    } finally {
+      window.clearTimeout(timeoutId);
+      window.clearTimeout(slowTimer);
+      if (flagged) {
+        slowRequests = Math.max(0, slowRequests - 1);
+        if (slowRequests === 0) setSlow(false);
+      }
+    }
+  }
+
   // ── الدخول والهوية ──
   async login(username: string, password: string): Promise<{ token: string; user: AppUser }> {
     const url = this.buildUrl('auth/login/');
@@ -367,6 +445,41 @@ export class AdminApi {
   async studentProfile(id: number): Promise<StudentProfile> {
     const body = await this.get(`students/${id}/`);
     return parseStudentProfile(body);
+  }
+
+  async withdrawnStudents(): Promise<{ id: number; name: string }[]> {
+    const body = await this.get('students/withdrawn/');
+    const list = asList(body.students ?? body.items);
+    return list.map((s) => ({
+      id: Number(s.id ?? 0),
+      name: typeof s.name === 'string' ? s.name : '',
+    }));
+  }
+
+  async studentSabr(id: number): Promise<{ items: SabrItem[]; count: number; daysSinceLast: number | null }> {
+    const body = await this.get(`students/${id}/sabr/`);
+    const rawList = body.sabr ?? body.records ?? body.items ?? body.history;
+    const items = asList(rawList).map(parseSabrItem);
+    const count = typeof body.count === 'number' ? Math.trunc(body.count) : items.length;
+    const daysSinceLast = typeof body.days_since_last === 'number' ? Math.trunc(body.days_since_last) : null;
+    return { items, count, daysSinceLast };
+  }
+
+  // ── المساعد الإحصائي ──
+  async assistantMeta(): Promise<JsonMap> {
+    return this.get('assistant/meta/');
+  }
+
+  async assistantAsk(question: string): Promise<JsonMap> {
+    return this.post('assistant/ask/', { question: question.trim() });
+  }
+
+  async assistantRun(spec: JsonMap): Promise<JsonMap> {
+    return this.post('assistant/run/', { spec });
+  }
+
+  async saveAiSettings(payload: JsonMap): Promise<JsonMap> {
+    return this.post('developer/ai/save/', payload);
   }
 
   // ── التسميع ──
@@ -451,6 +564,18 @@ export class AdminApi {
     await this.post(`teachers/${id}/delete/`);
   }
 
+  async teachersDaily(date?: string): Promise<JsonMap> {
+    return this.get('teachers/daily/', { date });
+  }
+
+  async saveTeacherDaily(payload: JsonMap): Promise<JsonMap> {
+    return this.post('teachers/daily/save/', payload, true);
+  }
+
+  async teacherProfile(id: number, opts?: { from?: string; to?: string }): Promise<JsonMap> {
+    return this.get(`teachers/${id}/profile/`, { from: opts?.from, to: opts?.to });
+  }
+
   // ── إدارة الحلقات ──
   async createCircle(opts: {
     name: string;
@@ -520,6 +645,19 @@ export class AdminApi {
   }
 
   // ── الدورات ──
+  async courses(): Promise<JsonMap[]> {
+    const body = await this.get('courses/');
+    return asList(body.courses);
+  }
+
+  async courseDetail(id: number, date?: string): Promise<JsonMap> {
+    return this.get(`courses/${id}/`, { date });
+  }
+
+  async saveCourseAttendance(id: number, payload: JsonMap): Promise<JsonMap> {
+    return this.post(`courses/${id}/attendance/`, payload, true);
+  }
+
   async createCourse(opts: {
     name: string;
     description?: string;
@@ -535,5 +673,111 @@ export class AdminApi {
     };
     if (opts.newTeacherName?.trim()) body.new_teacher_name = opts.newTeacherName.trim();
     await this.post('courses/create/', body);
+  }
+
+  async updateCourse(id: number, payload: JsonMap): Promise<JsonMap> {
+    return this.post(`courses/${id}/update/`, payload);
+  }
+
+  async deleteCourse(id: number): Promise<JsonMap> {
+    return this.post(`courses/${id}/delete/`);
+  }
+
+  // ── حسابات الأساتذة (المطوّر) ──
+  async teacherAccountOptions(): Promise<JsonMap> {
+    return this.get('accounts/teachers/options/');
+  }
+
+  async createTeacherAccount(payload: JsonMap): Promise<JsonMap> {
+    return this.post('accounts/teachers/create/', payload);
+  }
+
+  async linkTeacherAccount(payload: JsonMap): Promise<JsonMap> {
+    return this.post('accounts/teachers/link/', payload);
+  }
+
+  async unlinkTeacherAccount(accountId: number): Promise<JsonMap> {
+    return this.post(`accounts/teachers/${accountId}/unlink/`);
+  }
+
+  // ── حسابات المشاهدين ──
+  async viewers(): Promise<JsonMap[]> {
+    const body = await this.get('accounts/viewers/');
+    return asList(body.viewers ?? body.accounts ?? body.users);
+  }
+
+  async createViewer(payload: JsonMap): Promise<JsonMap> {
+    return this.post('accounts/viewers/create/', payload);
+  }
+
+  async deleteViewer(userId: number): Promise<JsonMap> {
+    return this.post(`accounts/viewers/${userId}/delete/`);
+  }
+
+  // ── مجموعات واتساب ──
+  async whatsappGroups(): Promise<JsonMap> {
+    return this.get('whatsapp/groups/');
+  }
+
+  async saveWhatsappGeneral(inviteUrl: string): Promise<JsonMap> {
+    return this.post('whatsapp/groups/general/', { url: inviteUrl.trim(), invite: inviteUrl.trim(), whatsapp_group_invite: inviteUrl.trim() });
+  }
+
+  async checkWhatsappGroups(payload: JsonMap = {}): Promise<JsonMap> {
+    return this.post('whatsapp/groups/check/', payload);
+  }
+
+  async whatsappGroupsStatus(query?: Record<string, string | undefined | null>): Promise<JsonMap> {
+    return this.get('whatsapp/groups/status/', query);
+  }
+
+  // ── التصدير ──
+  async exportAttendanceCsv(opts: { date: string; circleId?: number | null }): Promise<string> {
+    const suffix = opts.circleId != null ? `-circle-${opts.circleId}` : '';
+    return this.downloadFile(
+      'exports/attendance.csv',
+      {
+        date: opts.date,
+        circle_id: opts.circleId != null ? String(opts.circleId) : undefined,
+      },
+      `attendance-${opts.date}${suffix}.csv`,
+    );
+  }
+
+  async exportCourseAttendanceCsv(opts: { courseId: number; date?: string; from?: string; to?: string }): Promise<string> {
+    return this.downloadFile(
+      'exports/course-attendance.csv',
+      {
+        course_id: String(opts.courseId),
+        date: opts.date,
+        from: opts.from,
+        to: opts.to,
+      },
+      `course-${opts.courseId}-attendance${opts.date ? `-${opts.date}` : ''}.csv`,
+    );
+  }
+
+  async exportStatsPdf(opts: {
+    from?: string;
+    to?: string;
+    scope?: string;
+    who?: string;
+    sort?: string;
+    ageMin?: number | null;
+    ageMax?: number | null;
+  }): Promise<string> {
+    return this.downloadFile(
+      'exports/stats.pdf',
+      {
+        from: opts.from,
+        to: opts.to,
+        scope: opts.scope ?? 'all',
+        who: opts.who ?? 'both',
+        sort: opts.sort ?? 'absence',
+        age_min: opts.ageMin != null ? String(opts.ageMin) : undefined,
+        age_max: opts.ageMax != null ? String(opts.ageMax) : undefined,
+      },
+      `stats-${opts.from ?? 'report'}-${opts.to ?? ''}.pdf`.replace('--.', '.'),
+    );
   }
 }

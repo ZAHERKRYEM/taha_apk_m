@@ -1,8 +1,21 @@
-import React, { useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Code2, Play, Plus, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { useAuth } from '../core/auth';
 import { errText } from '../core/util';
-import { AppCard, EmptyState, PageHeader, SectionTitle, SlowServerBanner, Spinner, inputClass, primaryBtnClass } from '../components/ui';
+import {
+  AppCard,
+  EmptyState,
+  ErrorRetry,
+  LoadingView,
+  PageHeader,
+  SectionTitle,
+  SlowServerBanner,
+  Spinner,
+  inputClass,
+  primaryBtnClass,
+} from '../components/ui';
+
+type JsonMap = Record<string, unknown>;
 
 const EXAMPLES = [
   'من هم الطلاب الأكثر غياباً هذا الشهر؟',
@@ -11,6 +24,46 @@ const EXAMPLES = [
   'كم آية سمّع كل طالب هذا الشهر؟',
   'نسبة حضور الأساتذة شهرياً',
 ];
+
+interface OptionItem {
+  key: string;
+  label: string;
+}
+
+interface FilterRow {
+  field: string;
+  op: string;
+  value: string;
+}
+
+function toOptions(raw: unknown): OptionItem[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => {
+        if (typeof item === 'string') return { key: item, label: item };
+        if (item && typeof item === 'object') {
+          const m = item as JsonMap;
+          const key = String(m.key ?? m.id ?? m.value ?? m.name ?? '');
+          const label = String(m.label ?? m.title ?? m.ar ?? m.name ?? key);
+          return key ? { key, label } : null;
+        }
+        return null;
+      })
+      .filter((x): x is OptionItem => x !== null);
+  }
+  if (typeof raw === 'object') {
+    return Object.entries(raw as JsonMap).map(([key, v]) => {
+      if (typeof v === 'string') return { key, label: v };
+      if (v && typeof v === 'object') {
+        const m = v as JsonMap;
+        return { key, label: String(m.label ?? m.title ?? m.ar ?? m.name ?? key) };
+      }
+      return { key, label: key };
+    });
+  }
+  return [];
+}
 
 function fmtCell(v: unknown, kind: string | undefined): string {
   if (v == null) return '—';
@@ -23,11 +76,67 @@ function fmtCell(v: unknown, kind: string | undefined): string {
 
 export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { api } = useAuth();
+  const [tab, setTab] = useState<'ask' | 'manual'>('ask');
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [result, setResult] = useState<JsonMap | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+
+  // Manual builder state (populated from GET /assistant/meta/)
+  const [meta, setMeta] = useState<JsonMap | null>(null);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState<string | null>(null);
+  const [entity, setEntity] = useState('');
+  const [metric, setMetric] = useState('');
+  const [groupBy, setGroupBy] = useState('');
+  const [sortBy, setSortBy] = useState('');
+  const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [limit, setLimit] = useState('50');
+  const [filters, setFilters] = useState<FilterRow[]>([]);
+  const [jsonMode, setJsonMode] = useState(false);
+  const [jsonText, setJsonText] = useState('{\n  \n}');
+
+  const loadMeta = useCallback(async () => {
+    if (!api) return;
+    setMetaLoading(true);
+    setMetaError(null);
+    try {
+      const body = await api.assistantMeta();
+      const m = (body.meta && typeof body.meta === 'object' ? body.meta : body) as JsonMap;
+      setMeta(m);
+
+      const entities = toOptions(m.entities ?? m.datasets ?? m.sources ?? m.tables);
+      const metrics = toOptions(m.metrics ?? m.measures ?? m.aggregations);
+      const groups = toOptions(m.group_by ?? m.groups ?? m.dimensions);
+      if (entities.length > 0) setEntity((prev) => prev || entities[0].key);
+      if (metrics.length > 0) setMetric((prev) => prev || metrics[0].key);
+      if (groups.length > 0) setGroupBy((prev) => prev || groups[0].key);
+    } catch (e) {
+      setMetaError(errText(e));
+    } finally {
+      setMetaLoading(false);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    if (tab === 'manual' && !meta && !metaLoading && !metaError) {
+      loadMeta();
+    }
+  }, [tab, meta, metaLoading, metaError, loadMeta]);
+
+  const handleResponse = (body: JsonMap) => {
+    const res = body.result && typeof body.result === 'object' ? (body.result as JsonMap) : null;
+    if (!res) {
+      setResult(null);
+      setError('لم يُعِد الخادم نتيجة لهذا الطلب.');
+    } else {
+      setResult(res);
+    }
+    setWarnings(Array.isArray(body.warnings) ? body.warnings.map(String) : []);
+  };
 
   const ask = async (preset?: string) => {
     if (!api || busy) return;
@@ -37,15 +146,8 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
     setBusy(true);
     setError(null);
     try {
-      const body = await api.post('assistant/ask/', { question: text });
-      const res = body.result && typeof body.result === 'object' ? (body.result as Record<string, unknown>) : null;
-      if (!res) {
-        setResult(null);
-        setError('لم يُعِد الخادم نتيجة لهذا السؤال.');
-      } else {
-        setResult(res);
-      }
-      setWarnings(Array.isArray(body.warnings) ? body.warnings.map(String) : []);
+      const body = await api.assistantAsk(text);
+      handleResponse(body);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -53,9 +155,74 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
     }
   };
 
-  const renderResult = (r: Record<string, unknown>) => {
+  const buildSpecFromForm = (): JsonMap => {
+    const spec: JsonMap = {};
+    if (entity) spec.entity = entity;
+    if (metric) spec.metrics = [metric];
+    if (groupBy) spec.group_by = [groupBy];
+    if (dateFrom || dateTo) {
+      const range: JsonMap = {};
+      if (dateFrom) range.from = dateFrom;
+      if (dateTo) range.to = dateTo;
+      spec.date_range = range;
+    }
+    const cleanFilters = filters
+      .filter((f) => f.field && f.op && f.value.trim() !== '')
+      .map((f) => ({
+        field: f.field,
+        op: f.op,
+        value: /^-?\d+(\.\d+)?$/.test(f.value.trim()) ? Number(f.value.trim()) : f.value.trim(),
+      }));
+    if (cleanFilters.length > 0) spec.filters = cleanFilters;
+    if (sortBy) spec.order_by = { field: sortBy, dir: sortDir };
+    const parsedLimit = Number.parseInt(limit, 10);
+    if (!Number.isNaN(parsedLimit) && parsedLimit > 0) spec.limit = Math.min(500, parsedLimit);
+    return spec;
+  };
+
+  const runManual = async () => {
+    if (!api || busy) return;
+    let spec: JsonMap;
+    if (jsonMode) {
+      try {
+        const parsed = JSON.parse(jsonText);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          setError('المواصفة يجب أن تكون كائن JSON صالحاً.');
+          return;
+        }
+        spec = parsed as JsonMap;
+      } catch {
+        setError('صيغة JSON غير صالحة — تحقق من الأقواس والفواصل.');
+        return;
+      }
+    } else {
+      spec = buildSpecFromForm();
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const body = await api.assistantRun(spec);
+      handleResponse(body);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const entities = toOptions(meta?.entities ?? meta?.datasets ?? meta?.sources ?? meta?.tables);
+  const metrics = toOptions(meta?.metrics ?? meta?.measures ?? meta?.aggregations);
+  const groups = toOptions(meta?.group_by ?? meta?.groups ?? meta?.dimensions);
+  const fields = toOptions(meta?.fields ?? meta?.filter_fields ?? meta?.filters);
+  const ops = toOptions(meta?.ops ?? meta?.operators);
+  const sorts = toOptions(meta?.sorts ?? meta?.order_by).length > 0
+    ? toOptions(meta?.sorts ?? meta?.order_by)
+    : [...metrics, ...groups];
+
+  const renderResult = (r: JsonMap) => {
     const cols = (Array.isArray(r.columns) ? r.columns : []).filter(
-      (c): c is Record<string, unknown> => c !== null && typeof c === 'object',
+      (c): c is JsonMap => c !== null && typeof c === 'object',
     );
     const rows = (Array.isArray(r.rows) ? r.rows : []).filter((row): row is unknown[] => Array.isArray(row));
     const summary = Array.isArray(r.summary) ? r.summary : null;
@@ -127,52 +294,296 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
       <div className="max-w-4xl mx-auto px-4 pt-3 pb-12 space-y-3">
         <SlowServerBanner />
 
-        <div>
-          <textarea
-            rows={3}
-            maxLength={500}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                e.preventDefault();
-                ask();
-              }
+        {/* Mode switcher */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-bg-alt border border-accent-light max-w-md mx-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setTab('ask');
+              setError(null);
             }}
-            placeholder="اكتب سؤالك عن الحضور أو السبر أو التسميع…"
-            className={inputClass}
-          />
-          <div className="text-[11px] text-muted text-left tabular-nums mt-1">{question.length}/500</div>
+            className={`min-h-[40px] rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              tab === 'ask' ? 'bg-white text-primary-deep shadow-sm' : 'text-muted hover:text-ink'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>سؤال بالعربية</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('manual');
+              setError(null);
+            }}
+            className={`min-h-[40px] rounded-lg text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              tab === 'manual' ? 'bg-white text-primary-deep shadow-sm' : 'text-muted hover:text-ink'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>بناء يدوي</span>
+          </button>
         </div>
 
-        <button type="button" disabled={busy} onClick={() => ask()} className={primaryBtnClass}>
-          {busy ? (
-            <>
-              <Spinner className="w-4 h-4 border-white/40 border-t-white" />
-              <span>جارٍ التحليل…</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-4.5 h-4.5" />
-              <span>اسأل</span>
-            </>
-          )}
-        </button>
+        {tab === 'ask' ? (
+          <>
+            <div>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    ask();
+                  }
+                }}
+                placeholder="اكتب سؤالك عن الحضور أو السبر أو التسميع…"
+                className={inputClass}
+              />
+              <div className="text-[11px] text-muted text-left tabular-nums mt-1">{question.length}/500</div>
+            </div>
 
-        <SectionTitle text="أمثلة" />
-        <div className="flex flex-wrap gap-2">
-          {EXAMPLES.map((ex) => (
-            <button
-              key={ex}
-              type="button"
-              disabled={busy}
-              onClick={() => ask(ex)}
-              className="px-3 py-2 rounded-full border border-accent-light bg-white hover:bg-bg-alt text-[12.5px] text-ink transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {ex}
+            <button type="button" disabled={busy} onClick={() => ask()} className={primaryBtnClass}>
+              {busy ? (
+                <>
+                  <Spinner className="w-4 h-4 border-white/40 border-t-white" />
+                  <span>جارٍ التحليل…</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4.5 h-4.5" />
+                  <span>اسأل</span>
+                </>
+              )}
             </button>
-          ))}
-        </div>
+
+            <SectionTitle text="أمثلة" />
+            <div className="flex flex-wrap gap-2">
+              {EXAMPLES.map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => ask(ex)}
+                  className="px-3 py-2 rounded-full border border-accent-light bg-white hover:bg-bg-alt text-[12.5px] text-ink transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <AppCard className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-bold text-primary-deep">البناء اليدوي للاستعلام</div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!jsonMode) setJsonText(JSON.stringify(buildSpecFromForm(), null, 2));
+                  setJsonMode((v) => !v);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-primary-dark hover:bg-bg-alt px-2.5 py-1.5 rounded-lg cursor-pointer"
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                <span>{jsonMode ? 'العودة للنموذج' : 'تحرير JSON'}</span>
+              </button>
+            </div>
+
+            {metaLoading ? (
+              <LoadingView />
+            ) : metaError ? (
+              <ErrorRetry message={metaError} onRetry={loadMeta} />
+            ) : jsonMode ? (
+              <div className="space-y-2">
+                <label htmlFor="assistant-json-spec" className="block text-xs text-muted">
+                  مواصفة الاستعلام (JSON) — تُرسل إلى <code>assistant/run/</code>
+                </label>
+                <textarea
+                  id="assistant-json-spec"
+                  dir="ltr"
+                  rows={8}
+                  value={jsonText}
+                  onChange={(e) => setJsonText(e.target.value)}
+                  className={`${inputClass} font-mono text-xs text-left`}
+                />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {entities.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-medium text-muted mb-1">البيانات</label>
+                      <select value={entity} onChange={(e) => setEntity(e.target.value)} className={inputClass}>
+                        {entities.map((o) => (
+                          <option key={o.key} value={o.key}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {metrics.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-medium text-muted mb-1">المقياس</label>
+                      <select value={metric} onChange={(e) => setMetric(e.target.value)} className={inputClass}>
+                        {metrics.map((o) => (
+                          <option key={o.key} value={o.key}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {groups.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-medium text-muted mb-1">التجميع حسب</label>
+                      <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} className={inputClass}>
+                        <option value="">بدون تجميع</option>
+                        {groups.map((o) => (
+                          <option key={o.key} value={o.key}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {sorts.length > 0 && (
+                    <div>
+                      <label className="block text-xs font-medium text-muted mb-1">الترتيب</label>
+                      <div className="flex gap-1.5">
+                        <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={`${inputClass} flex-1`}>
+                          <option value="">تلقائي</option>
+                          {sorts.map((o) => (
+                            <option key={o.key} value={o.key}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={sortDir}
+                          onChange={(e) => setSortDir(e.target.value as 'asc' | 'desc')}
+                          className={`${inputClass} w-28`}
+                        >
+                          <option value="desc">تنازلي</option>
+                          <option value="asc">تصاعدي</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">من تاريخ</label>
+                    <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">إلى تاريخ</label>
+                    <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-muted mb-1">الحد الأقصى للصفوف</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      dir="ltr"
+                      value={limit}
+                      onChange={(e) => setLimit(e.target.value)}
+                      className={`${inputClass} text-left`}
+                    />
+                  </div>
+                </div>
+
+                {fields.length > 0 && ops.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-primary-dark">الفلاتر</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFilters((prev) => [...prev, { field: fields[0].key, op: ops[0].key, value: '' }])
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-bold text-primary-dark hover:bg-bg-alt px-2 py-1 rounded-lg cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة فلتر</span>
+                      </button>
+                    </div>
+                    {filters.map((f, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                        <select
+                          value={f.field}
+                          onChange={(e) =>
+                            setFilters((prev) => prev.map((it, i) => (i === idx ? { ...it, field: e.target.value } : it)))
+                          }
+                          className={`${inputClass} col-span-4`}
+                        >
+                          {fields.map((o) => (
+                            <option key={o.key} value={o.key}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={f.op}
+                          onChange={(e) =>
+                            setFilters((prev) => prev.map((it, i) => (i === idx ? { ...it, op: e.target.value } : it)))
+                          }
+                          className={`${inputClass} col-span-3`}
+                        >
+                          {ops.map((o) => (
+                            <option key={o.key} value={o.key}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={f.value}
+                          placeholder="القيمة"
+                          onChange={(e) =>
+                            setFilters((prev) => prev.map((it, i) => (i === idx ? { ...it, value: e.target.value } : it)))
+                          }
+                          className={`${inputClass} col-span-4`}
+                        />
+                        <button
+                          type="button"
+                          aria-label="حذف الفلتر"
+                          onClick={() => setFilters((prev) => prev.filter((_, i) => i !== idx))}
+                          className="col-span-1 h-10 flex items-center justify-center rounded-lg text-error hover:bg-error-bg cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {entities.length === 0 && metrics.length === 0 && groups.length === 0 && (
+                  <p className="text-xs text-muted">
+                    يمكنك التبديل إلى «تحرير JSON» لتحديد المواصفة مباشرةً حسب الحقول التي أعادها الخادم.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <button type="button" disabled={busy} onClick={runManual} className={primaryBtnClass}>
+              {busy ? (
+                <>
+                  <Spinner className="w-4 h-4 border-white/40 border-t-white" />
+                  <span>جارٍ التنفيذ…</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4.5 h-4.5" />
+                  <span>تنفيذ الاستعلام</span>
+                </>
+              )}
+            </button>
+          </AppCard>
+        )}
 
         {error && (
           <AppCard className="bg-error-bg border-error">

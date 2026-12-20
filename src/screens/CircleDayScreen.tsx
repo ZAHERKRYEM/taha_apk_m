@@ -5,6 +5,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  Download,
   Mic,
   UserCheck,
   Users,
@@ -55,6 +56,7 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reciting, setReciting] = useState<StudentRow | null>(null);
+  const [exporting, setExporting] = useState(false);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const genRef = useRef(0);
   const hasSheetRef = useRef(false);
@@ -199,6 +201,27 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
         onBack={onBack}
         actions={
           <>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={async () => {
+                if (!api || exporting) return;
+                setExporting(true);
+                try {
+                  const name = await api.exportAttendanceCsv({ date: dateIso, circleId: circle.id });
+                  toast(`تم تنزيل ${name}`);
+                } catch (e) {
+                  toast(errText(e));
+                } finally {
+                  setExporting(false);
+                }
+              }}
+              title="تصدير CSV"
+              aria-label="تصدير حضور الحلقة CSV"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-primary-deep hover:bg-bg-alt cursor-pointer disabled:opacity-50"
+            >
+              <Download className={`w-4.5 h-4.5 ${exporting ? 'animate-pulse' : ''}`} />
+            </button>
             <button
               type="button"
               onClick={() => shift(-1)}

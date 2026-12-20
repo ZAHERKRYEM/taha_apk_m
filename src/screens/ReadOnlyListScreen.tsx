@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ChevronLeft } from 'lucide-react';
 import { useAuth } from '../core/auth';
 import { errText } from '../core/util';
 import { AppCard, EmptyState, ErrorRetry, LoadingView, PageHeader } from '../components/ui';
+import { TeacherProfileScreen } from './TeacherProfileScreen';
 
 interface ListRow {
+  id: number;
   title: string;
   subtitle: string;
 }
@@ -17,27 +20,28 @@ export const ReadOnlyListScreen: React.FC<ReadOnlyListScreenProps> = ({ kind, on
   const { api } = useAuth();
   const [rows, setRows] = useState<ListRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedTeacher, setSelectedTeacher] = useState<{ id: number; name: string } | null>(null);
 
   const load = useCallback(async () => {
     if (!api) return;
     setError(null);
     try {
       if (kind === 'teachers') {
-        const body = await api.get('teachers/');
-        const list = (Array.isArray(body.teachers) ? body.teachers : []) as Record<string, unknown>[];
+        const list = await api.teachers();
         setRows(
           list.map((t) => ({
-            title: String(t.name ?? ''),
-            subtitle: [`${Number(t.circle_count ?? 0)} حلقة`, t.phone ? String(t.phone) : ''].filter(Boolean).join(' • '),
+            id: t.id,
+            title: t.name,
+            subtitle: [`${t.circleCount} حلقة`, t.phone].filter(Boolean).join(' • '),
           })),
         );
       } else {
-        const body = await api.get('courses/');
-        const list = (Array.isArray(body.courses) ? body.courses : []) as Record<string, unknown>[];
+        const list = await api.courses();
         setRows(
           list.map((c) => {
             const teachers = (Array.isArray(c.teachers) ? c.teachers : []) as Record<string, unknown>[];
             return {
+              id: Number(c.id ?? 0),
               title: String(c.name ?? ''),
               subtitle: [`${Number(c.student_count ?? 0)} طالب`, ...teachers.map((t) => String(t.name ?? ''))]
                 .filter(Boolean)
@@ -55,6 +59,16 @@ export const ReadOnlyListScreen: React.FC<ReadOnlyListScreenProps> = ({ kind, on
     load();
   }, [load]);
 
+  if (selectedTeacher) {
+    return (
+      <TeacherProfileScreen
+        teacherId={selectedTeacher.id}
+        teacherName={selectedTeacher.name}
+        onBack={() => setSelectedTeacher(null)}
+      />
+    );
+  }
+
   const title = kind === 'teachers' ? 'الأساتذة' : 'الدورات';
   const emptyText = kind === 'teachers' ? 'لا يوجد أساتذة.' : 'لا توجد دورات.';
 
@@ -71,9 +85,18 @@ export const ReadOnlyListScreen: React.FC<ReadOnlyListScreenProps> = ({ kind, on
         ) : (
           <div className="space-y-2">
             {rows.map((r, i) => (
-              <AppCard key={`${r.title}-${i}`} className="py-3 px-3.5">
-                <div className="text-[15px] font-bold text-primary-deep">{r.title}</div>
-                {r.subtitle && <div className="text-[12.5px] text-muted mt-0.5">{r.subtitle}</div>}
+              <AppCard
+                key={`${r.id || r.title}-${i}`}
+                onClick={kind === 'teachers' && r.id > 0 ? () => setSelectedTeacher({ id: r.id, name: r.title }) : undefined}
+                className="py-3 px-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold text-primary-deep truncate">{r.title}</div>
+                    {r.subtitle && <div className="text-[12.5px] text-muted mt-0.5 truncate">{r.subtitle}</div>}
+                  </div>
+                  {kind === 'teachers' && r.id > 0 && <ChevronLeft className="w-5 h-5 text-muted shrink-0" />}
+                </div>
               </AppCard>
             ))}
           </div>

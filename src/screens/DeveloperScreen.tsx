@@ -7,11 +7,12 @@ import {
   Database,
   FlaskConical,
   RefreshCw,
+  Settings2,
 } from 'lucide-react';
 import { useAuth } from '../core/auth';
 import { errText } from '../core/util';
 import { useFeedback } from '../components/Feedback';
-import { AppCard, LoadingView, Modal, PageHeader, SectionTitle, SlowServerBanner } from '../components/ui';
+import { AppCard, LoadingView, Modal, PageHeader, SectionTitle, SlowServerBanner, inputClass } from '../components/ui';
 
 export const DeveloperScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { api, can } = useAuth();
@@ -23,6 +24,7 @@ export const DeveloperScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; message: string } | null>(null);
+  const [aiModal, setAiModal] = useState<{ prompt: string } | null>(null);
 
   const loadSchema = useCallback(async () => {
     if (!api || !canTools) return;
@@ -80,6 +82,22 @@ export const DeveloperScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
       title: 'اتصال الذكاء الاصطناعي سليم',
       message: `النموذج: ${String(body.model ?? '—')}\nالعنوان: ${String(body.base_url ?? '—')}\n\nالمواصفة الناتجة:\n${String(body.spec ?? '')}`,
     });
+  };
+
+  const saveAiPrompt = async () => {
+    if (!api || !aiModal) return;
+    const text = aiModal.prompt.trim();
+    if (!text) return;
+    setBusy(true);
+    try {
+      const body = await api.saveAiSettings({ prompt: text });
+      setAiModal(null);
+      toast(String(body.msg ?? 'حُفظت إعدادات المساعد الإحصائي.'));
+    } catch (e) {
+      toast(errText(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const backup = async () => {
@@ -168,6 +186,7 @@ export const DeveloperScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
             <div className="space-y-2">
               {actionCard(<RefreshCw className="w-5 h-5" />, 'تحديث الكاش', 'يمسح كاش الذاكرة ويعيد ملأه', refreshCache)}
               {actionCard(<FlaskConical className="w-5 h-5" />, 'اختبار الذكاء الاصطناعي', 'يتحقق من اتصال المساعد الإحصائي بالنموذج', testAi)}
+              {actionCard(<Settings2 className="w-5 h-5" />, 'إعدادات المساعد (البرومت)', 'تحديث تعليمات المساعد الإحصائي على الخادم', () => setAiModal({ prompt: '' }))}
             </div>
           </>
         )}
@@ -195,6 +214,47 @@ export const DeveloperScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
           }
         >
           <pre className="whitespace-pre-wrap text-sm text-ink font-sans leading-relaxed">{infoModal.message}</pre>
+        </Modal>
+      )}
+
+      {aiModal && (
+        <Modal
+          title="إعدادات المساعد (البرومت)"
+          wide
+          onClose={() => setAiModal(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setAiModal(null)}
+                className="px-4 py-2 text-sm text-muted hover:bg-bg-alt rounded-lg cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={busy || !aiModal.prompt.trim()}
+                onClick={saveAiPrompt}
+                className="px-4 py-2 text-sm font-bold bg-primary text-white hover:bg-primary-dark rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                حفظ
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-2">
+            <label htmlFor="ai-prompt-input" className="block text-xs text-muted">
+              البرومت الإضافي / تعليمات المساعد الإحصائي
+            </label>
+            <textarea
+              id="ai-prompt-input"
+              rows={7}
+              value={aiModal.prompt}
+              onChange={(e) => setAiModal({ prompt: e.target.value })}
+              placeholder="اكتب التعليمات أو القواعد الخاصة بالمساعد الإحصائي…"
+              className={inputClass}
+            />
+          </div>
         </Modal>
       )}
     </div>

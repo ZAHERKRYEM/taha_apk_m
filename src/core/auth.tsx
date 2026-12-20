@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminApi, ApiException } from './api';
-import { AppUser, appUserToJson, isManager, parseAppUser, userCan } from './appModels';
+import { AppUser, appUserToJson, hasAppAccess, parseAppUser, userCan } from './appModels';
 
 const K_SERVER = 'taha_server_url';
 const K_TOKEN = 'taha_token';
@@ -106,7 +106,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const me = await api.me();
         if (!active) return;
-        if (!isManager(me)) {
+        if (!hasAppAccess(me)) {
           clearToken();
         } else {
           apiRef.current = api;
@@ -120,7 +120,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           clearToken();
         } else {
           const cached = loadCachedUser();
-          if (cached && isManager(cached)) {
+          if (cached && hasAppAccess(cached)) {
             apiRef.current = api;
             setApiState(api);
             setUser(cached);
@@ -140,8 +140,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const url = server.trim() || DEFAULT_SERVER_URL;
       const api = new AdminApi(url);
       const r = await api.login(username, password);
-      if (!isManager(r.user)) {
-        throw new ApiException(`هذا التطبيق للمدير فقط. حسابك (${r.user.roleLabel}) لا يملك صلاحيات الإدارة.`, 403);
+      if (!hasAppAccess(r.user)) {
+        throw new ApiException(`حسابك (${r.user.roleLabel || 'غير مصرح'}) لا يملك صلاحيات لاستخدام التطبيق.`, 403);
       }
       api.token = r.token;
       api.onUnauthorized = () => {
@@ -172,7 +172,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!api) return;
     try {
       const me = await api.me();
-      if (!isManager(me)) {
+      if (!hasAppAccess(me)) {
         logout();
         return;
       }

@@ -58,6 +58,8 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   const [reciting, setReciting] = useState(false);
   const [moveCircles, setMoveCircles] = useState<CircleSummary[] | null>(null);
   const [sabrModal, setSabrModal] = useState<{ item?: SabrItem; date: string; notes: string } | null>(null);
+  const [fullSabr, setFullSabr] = useState<{ items: SabrItem[]; count: number } | null>(null);
+  const [fullSabrLoading, setFullSabrLoading] = useState(false);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -150,6 +152,21 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
     }
   };
 
+  const openFullSabr = async () => {
+    if (!api) return;
+    setFullSabrLoading(true);
+    setFullSabr({ items: [], count: 0 });
+    try {
+      const res = await api.studentSabr(studentId);
+      setFullSabr({ items: res.items, count: res.count });
+    } catch (e) {
+      setFullSabr(null);
+      toast(errText(e));
+    } finally {
+      setFullSabrLoading(false);
+    }
+  };
+
   const saveSabr = async () => {
     if (!api || !sabrModal) return;
     try {
@@ -161,6 +178,10 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
       }
       setSabrModal(null);
       load();
+      if (fullSabr) {
+        const res = await api.studentSabr(studentId).catch(() => null);
+        if (res) setFullSabr({ items: res.items, count: res.count });
+      }
     } catch (e) {
       toast(errText(e));
     }
@@ -178,6 +199,11 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
     try {
       await api.post(`sabr/${item.id}/delete/`);
       load();
+      if (fullSabr) {
+        setFullSabr((prev) =>
+          prev ? { items: prev.items.filter((x) => x.id !== item.id), count: Math.max(0, prev.count - 1) } : prev,
+        );
+      }
     } catch (e) {
       toast(errText(e));
     }
@@ -270,7 +296,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               </div>
             )}
 
-            {profile.student.phones.length > 0 && (
+            {can('students.contacts') && profile.student.phones.length > 0 && (
               <>
                 <SectionTitle text="أرقام التواصل" />
                 <div className="space-y-2">
@@ -355,21 +381,32 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               ))}
             </AppCard>
 
-            {profile.hasSabr && (
+            {can('sabr.read') && profile.hasSabr && (
               <>
                 <SectionTitle
                   text={`السبر (${profile.sabrCount})`}
                   trailing={
-                    can('sabr.add') ? (
-                      <button
-                        type="button"
-                        onClick={() => setSabrModal({ date: isoDate(today()), notes: '' })}
-                        className="inline-flex items-center gap-1 text-sm font-bold text-primary-dark hover:bg-bg-alt px-2.5 py-1 rounded-lg cursor-pointer"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>إضافة</span>
-                      </button>
-                    ) : undefined
+                    <div className="flex items-center gap-1">
+                      {profile.sabrCount > profile.recentSabr.length && (
+                        <button
+                          type="button"
+                          onClick={openFullSabr}
+                          className="text-xs font-bold text-primary-dark hover:bg-bg-alt px-2.5 py-1 rounded-lg cursor-pointer"
+                        >
+                          عرض الكل
+                        </button>
+                      )}
+                      {can('sabr.add') && (
+                        <button
+                          type="button"
+                          onClick={() => setSabrModal({ date: isoDate(today()), notes: '' })}
+                          className="inline-flex items-center gap-1 text-sm font-bold text-primary-dark hover:bg-bg-alt px-2.5 py-1 rounded-lg cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>إضافة</span>
+                        </button>
+                      )}
+                    </div>
                   }
                 />
                 {profile.recentSabr.length === 0 ? (
@@ -453,6 +490,67 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               );
             })}
           </div>
+        </Modal>
+      )}
+
+      {fullSabr && (
+        <Modal
+          title={`سجل السبر الكامل (${fullSabr.count})`}
+          wide
+          onClose={() => {
+            if (!sabrModal) setFullSabr(null);
+          }}
+          footer={
+            <button
+              type="button"
+              onClick={() => setFullSabr(null)}
+              className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:bg-primary-dark cursor-pointer"
+            >
+              إغلاق
+            </button>
+          }
+        >
+          {fullSabrLoading ? (
+            <LoadingView />
+          ) : fullSabr.items.length === 0 ? (
+            <p className="text-sm text-muted py-4 text-center">لا يوجد سبر مسجّل.</p>
+          ) : (
+            <div className="divide-y divide-accent-light/60">
+              {fullSabr.items.map((it) => (
+                <div key={it.id} className="py-2.5 flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13px] font-bold text-ink">
+                      {prettyIso(it.date)}
+                      {it.daysAgo != null ? `  (منذ ${it.daysAgo} يوم)` : ''}
+                    </div>
+                    {it.notes && <p className="text-[13px] text-ink/90 mt-1 whitespace-pre-wrap">{it.notes}</p>}
+                  </div>
+                  {can('sabr.update') && (
+                    <button
+                      type="button"
+                      onClick={() => setSabrModal({ item: it, date: it.date, notes: it.notes })}
+                      className="p-2 rounded-lg text-primary-dark hover:bg-bg-alt cursor-pointer"
+                      title="تعديل"
+                      aria-label="تعديل السبر"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                  )}
+                  {can('sabr.delete') && (
+                    <button
+                      type="button"
+                      onClick={() => deleteSabr(it)}
+                      className="p-2 rounded-lg text-error hover:bg-error-bg cursor-pointer"
+                      title="حذف"
+                      aria-label="حذف السبر"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </Modal>
       )}
 

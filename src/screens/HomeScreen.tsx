@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, CloudUpload, Hourglass, PenLine, RefreshCw, Users } from 'lucide-react';
+import { Check, ChevronLeft, CloudUpload, Download, Hourglass, PenLine, RefreshCw, Users } from 'lucide-react';
 import { AbsenteesDay, CircleSummary, circleTeacherName } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { PendingQueue } from '../core/pendingQueue';
 import { errText, isoDate, prettyDate, today } from '../core/util';
 import { AttStatus, STATUS_COLORS, StudentsSheet } from '../models';
+import { useFeedback } from '../components/Feedback';
 import {
   AppCard,
   CountChip,
@@ -20,12 +21,14 @@ interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle }) => {
-  const { api, user } = useAuth();
+  const { api, user, can } = useAuth();
+  const { toast } = useFeedback();
   const [circles, setCircles] = useState<CircleSummary[]>([]);
   const [days, setDays] = useState<Record<number, StudentsSheet>>({});
   const [abs, setAbs] = useState<AbsenteesDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingCount, setPendingCount] = useState(PendingQueue.getCount());
   const genRef = useRef(0);
@@ -49,12 +52,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle }) => {
       setCircles(list);
       setLoading(false);
 
-      api
-        .absentees(todayIso)
-        .then((a) => {
-          if (gen === genRef.current) setAbs(a);
-        })
-        .catch(() => {});
+      if (can('absentees.read')) {
+        api
+          .absentees(todayIso)
+          .then((a) => {
+            if (gen === genRef.current) setAbs(a);
+          })
+          .catch(() => {});
+      }
 
       await Promise.all(
         list.map(async (c) => {
@@ -75,7 +80,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle }) => {
     } finally {
       if (gen === genRef.current) setRefreshing(false);
     }
-  }, [api, todayIso]);
+  }, [api, can, todayIso]);
 
   useEffect(() => {
     load(false);
@@ -95,15 +100,40 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle }) => {
           <h1 className="text-xl font-bold text-primary-deep">أهلاً {user?.name ?? ''}</h1>
           <p className="text-sm text-muted">{prettyDate(today())}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => load(true)}
-          disabled={refreshing}
-          aria-label="تحديث"
-          className="w-10 h-10 rounded-xl border border-accent-light bg-white flex items-center justify-center text-primary-dark hover:bg-bg-alt transition-colors cursor-pointer shrink-0"
-        >
-          <RefreshCw className={`w-4.5 h-4.5 ${refreshing ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {can('circles.read') && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (!api || exporting) return;
+                setExporting(true);
+                try {
+                  const name = await api.exportAttendanceCsv({ date: todayIso });
+                  toast(`تم تنزيل ${name}`);
+                } catch (e) {
+                  toast(errText(e));
+                } finally {
+                  setExporting(false);
+                }
+              }}
+              disabled={exporting}
+              title="تصدير حضور اليوم CSV"
+              aria-label="تصدير حضور اليوم CSV"
+              className="w-10 h-10 rounded-xl border border-accent-light bg-white flex items-center justify-center text-primary-dark hover:bg-bg-alt transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Download className={`w-4.5 h-4.5 ${exporting ? 'animate-pulse' : ''}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => load(true)}
+            disabled={refreshing}
+            aria-label="تحديث"
+            className="w-10 h-10 rounded-xl border border-accent-light bg-white flex items-center justify-center text-primary-dark hover:bg-bg-alt transition-colors cursor-pointer shrink-0"
+          >
+            <RefreshCw className={`w-4.5 h-4.5 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
       <SlowServerBanner />
