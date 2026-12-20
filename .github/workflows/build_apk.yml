@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK & iOS IPA
 
 on:
   push:
@@ -62,3 +62,88 @@ jobs:
           name: taha-android-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Run unit tests
+        run: npx --yes tsx --test tests/core.test.ts
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Prepare Capacitor iOS project
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Configure iOS app name and icon
+        run: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName طه" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string طه" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+
+          ICON_SRC="public/assets/icon/icon.png"
+          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          if [ -f "$ICON_SRC" ] && [ -d "$ICON_DIR" ]; then
+            TARGET_ICON="$(find "$ICON_DIR" -maxdepth 1 -name '*.png' | head -n 1 || true)"
+            sips -z 1024 1024 -s format png "$ICON_SRC" --out "${TARGET_ICON:-$ICON_DIR/AppIcon-512@2x.png}" > /dev/null
+          fi
+
+      - name: Build unsigned iOS app and package IPA
+        working-directory: ios/App
+        run: |
+          if [ -d "App.xcworkspace" ]; then
+            TARGET=(-workspace App.xcworkspace)
+          else
+            TARGET=(-project App.xcodeproj)
+          fi
+
+          xcodebuild \
+            "${TARGET[@]}" \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+          APP_PATH="build/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Expected iOS app bundle not found at $APP_PATH" >&2
+            exit 1
+          fi
+
+          rm -rf Payload "$GITHUB_WORKSPACE/taha-ios-unsigned.ipa"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/App.app
+          zip -qr "$GITHUB_WORKSPACE/taha-ios-unsigned.ipa" Payload
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: taha-ios-ipa
+          path: taha-ios-unsigned.ipa
+          retention-days: 30
+

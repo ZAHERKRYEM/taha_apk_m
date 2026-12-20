@@ -225,6 +225,7 @@ body,
 
 body {
   margin: 0;
+  padding-top: env(safe-area-inset-top, 0px);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   /* Subtle arch-pattern inspired background matching the site */
