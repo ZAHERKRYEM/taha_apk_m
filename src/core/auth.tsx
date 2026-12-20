@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AdminApi, ApiException } from './api';
 import { AppUser, appUserToJson, hasAppAccess, parseAppUser, userCan } from './appModels';
 import { clearOfflineCache } from './cache';
+import { resetSyncState } from './sync';
 
 const K_SERVER = 'taha_server_url';
 const K_TOKEN = 'taha_token';
@@ -48,6 +49,7 @@ function clearToken(): void {
     // ignore
   }
   void clearOfflineCache();
+  resetSyncState();
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -104,7 +106,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setReady(true);
         return;
       }
+
       const api = makeApi(savedServer, token);
+      const cached = loadCachedUser();
+
+      // Offline-first startup: if we have both a token and a valid cached user,
+      // open the app IMMEDIATELY without blocking on the network.
+      if (cached && hasAppAccess(cached)) {
+        apiRef.current = api;
+        setApiState(api);
+        setUser(cached);
+        setReady(true);
+
+        // Silently verify session in background only when online
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          api
+            .me()
+            .then((me) => {
+              if (!active) return;
+              if (!hasAppAccess(me)) {
+                apiRef.current = null;
+                setApiState(null);
+                setUser(null);
+                clearToken();
+              } else {
+                setUser(me);
+                saveUser(me);
+              }
+            })
+            .catch((e) => {
+              if (!active) return;
+              if (e instanceof ApiException && e.unauthorized) {
+                apiRef.current = null;
+                setApiState(null);
+                setUser(null);
+                clearToken();
+              }
+              // Keep cached session on any offline / slow / 5xx error
+            });
+        }
+        return;
+      }
+
+      // Rare fallback: token exists with no cached user profile yet
       try {
         const me = await api.me();
         if (!active) return;
@@ -120,13 +164,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!active) return;
         if (e instanceof ApiException && e.unauthorized) {
           clearToken();
-        } else {
-          const cached = loadCachedUser();
-          if (cached && hasAppAccess(cached)) {
-            apiRef.current = api;
-            setApiState(api);
-            setUser(cached);
-          }
         }
       } finally {
         if (active) setReady(true);
@@ -155,6 +192,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       };
       void clearOfflineCache();
+      resetSyncState();
       apiRef.current = api;
       setServerUrl(url);
       setApiState(api);
@@ -173,6 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshMe = useCallback(async () => {
     const api = apiRef.current;
     if (!api) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     try {
       const me = await api.me();
       if (!hasAppAccess(me)) {

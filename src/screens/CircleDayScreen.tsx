@@ -13,6 +13,7 @@ import {
 import { CircleSummary } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { PendingQueue } from '../core/pendingQueue';
+import { subscribeSyncCompleted } from '../core/sync';
 import { addDays, errText, isoDate, isOfflineError, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
 import {
   ATT_STATUS_LABEL,
@@ -112,8 +113,11 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
         setError(null);
       }
       try {
-        await PendingQueue.flush(api);
-        const s = await api.circleDay(circle.id, dateIso);
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          void PendingQueue.flush(api);
+        }
+        const raw = await api.circleDay(circle.id, dateIso);
+        const s = PendingQueue.applyToSheet(raw, circle.id, dateIso);
         if (gen !== genRef.current) return;
         hasSheetRef.current = true;
         setSheet(s);
@@ -131,6 +135,14 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
   useEffect(() => {
     load(false);
   }, [load]);
+
+  useEffect(
+    () =>
+      subscribeSyncCompleted(() => {
+        void load(true);
+      }),
+    [load],
+  );
 
   const shift = (days: number) => {
     const next = addDays(date, days);

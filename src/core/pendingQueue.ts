@@ -119,4 +119,33 @@ export const PendingQueue = {
     });
     return flushingPromise;
   },
+
+  applyToSheet<T extends { teacher: { status: AttStatus | null } | null; students: { id: number; status: AttStatus | null }[] }>(
+    sheet: T,
+    circleId: number,
+    date: string,
+  ): T {
+    const ops = readOps().filter((o) => o.c === circleId && o.d === date);
+    if (ops.length === 0) return sheet;
+    const studentMap = new Map<number, AttStatus>();
+    let teacherStatus: AttStatus | null | undefined;
+    for (const o of ops) {
+      const st = statusFromValue(o.v);
+      if (!st) continue;
+      if (o.s === null) teacherStatus = st;
+      else studentMap.set(o.s, st);
+    }
+    return {
+      ...sheet,
+      teacher:
+        sheet.teacher && teacherStatus !== undefined
+          ? { ...sheet.teacher, status: teacherStatus }
+          : sheet.teacher,
+      students:
+        studentMap.size > 0
+          ? sheet.students.map((s) => (studentMap.has(s.id) ? { ...s, status: studentMap.get(s.id)! } : s))
+          : sheet.students,
+    };
+  },
 };
+

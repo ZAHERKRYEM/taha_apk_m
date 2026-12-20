@@ -32,10 +32,12 @@ import {
 } from './appModels';
 import { GeneralStats, parseGeneralStats } from './statsModels';
 import {
+  DEFAULT_CACHE_TTL_MS,
   buildCacheKey,
   getCacheEpoch,
   getInvalidationPrefixes,
   invalidateCacheByPrefixes,
+  isCacheStale,
   isNetworkOrServerStatusError,
   isOfflineBrowser,
   readCache,
@@ -45,6 +47,11 @@ import {
   shouldCachePath,
   writeCache,
 } from './cache';
+
+export interface GetOptions {
+  forceRefresh?: boolean;
+  ttlMs?: number;
+}
 
 export class ApiException extends Error {
   readonly statusCode: number | null;
@@ -157,7 +164,6 @@ export class AdminApi {
   private static readonly prefix = 'api/app/v1/';
   private static readonly attemptTimeoutMs = 45000;
   private static readonly maxAttempts = 3;
-  private static readonly cacheGraceMs = 1800;
 
   baseUrl: string;
   token: string | null;
@@ -236,6 +242,9 @@ export class AdminApi {
   }
 
   private async send(fn: (signal: AbortSignal) => Promise<Response>, retry = true): Promise<JsonMap> {
+    if (isOfflineBrowser()) {
+      throw new ApiException('لا يوجد اتصال بالإنترنت حالياً.', null);
+    }
     const attempts = retry ? AdminApi.maxAttempts : 1;
     let flagged = false;
     const slowTimer = window.setTimeout(() => {
@@ -288,7 +297,11 @@ export class AdminApi {
     }
   }
 
-  async get(path: string, query?: Record<string, string | undefined | null>): Promise<JsonMap> {
+  async get(
+    path: string,
+    query?: Record<string, string | undefined | null>,
+    opts?: GetOptions,
+  ): Promise<JsonMap> {
     const url = this.buildUrl(path, query);
     const cacheable = shouldCachePath(path);
     const fetchLive = () => this.send((signal) => fetch(url, { method: 'GET', headers: this.headers(), signal }));
@@ -313,61 +326,44 @@ export class AdminApi {
       throw new ApiException('لا يوجد اتصال بالإنترنت ولا توجد بيانات محفوظة لهذه الصفحة.', null);
     }
 
-    const livePromise = fetchLive();
-    livePromise.then(
-      (fresh) => {
-        void writeCache(key, fresh, epoch);
-      },
-      () => {
-        // Handled below or in background refresh branch
-      },
-    );
+    const forceRefresh = opts?.forceRefresh === true;
+    const ttlMs = opts?.ttlMs ?? DEFAULT_CACHE_TTL_MS;
 
-    if (!cached) {
-      const fresh = await livePromise;
+    // TRUE CACHE-FIRST: if cached data exists and caller did not explicitly force refresh,
+    // return it instantaneously (0ms) and only refresh silently in the background when stale.
+    if (cached && !forceRefresh) {
+      const stale = isCacheStale(cached.updatedAt, Date.now(), ttlMs);
+      if (!stale) {
+        return cached.data as JsonMap;
+      }
+      reportCacheServed(cached.updatedAt, { offline: false, refreshing: true });
+      fetchLive().then(
+        (fresh) => {
+          void writeCache(key, fresh, epoch);
+          reportBgRefreshDone(true);
+        },
+        (err) => {
+          const statusCode = (err as { statusCode?: number | null })?.statusCode;
+          reportBgRefreshDone(!isNetworkOrServerStatusError(statusCode));
+        },
+      );
+      return cached.data as JsonMap;
+    }
+
+    // Explicit forceRefresh or first-ever fetch (cache miss): try network, fall back to cache on error.
+    try {
+      const fresh = await fetchLive();
+      void writeCache(key, fresh, epoch);
       reportLiveSuccess();
       return fresh;
-    }
-
-    // Fast fallback: if server responds quickly, return fresh data; if slow/down, serve cache immediately.
-    let timerId: number | null = null;
-    const outcome = await Promise.race<
-      | { kind: 'fresh'; data: JsonMap }
-      | { kind: 'error'; error: unknown }
-      | { kind: 'timeout' }
-    >([
-      livePromise.then(
-        (data) => ({ kind: 'fresh' as const, data }),
-        (error) => ({ kind: 'error' as const, error }),
-      ),
-      new Promise<{ kind: 'timeout' }>((resolve) => {
-        timerId = window.setTimeout(() => resolve({ kind: 'timeout' }), AdminApi.cacheGraceMs);
-      }),
-    ]);
-
-    if (timerId !== null) window.clearTimeout(timerId);
-
-    if (outcome.kind === 'fresh') {
-      reportLiveSuccess();
-      return outcome.data;
-    }
-
-    if (outcome.kind === 'error') {
-      const statusCode = (outcome.error as { statusCode?: number | null })?.statusCode;
-      if (isNetworkOrServerStatusError(statusCode)) {
+    } catch (err) {
+      const statusCode = (err as { statusCode?: number | null })?.statusCode;
+      if (cached && isNetworkOrServerStatusError(statusCode)) {
         reportCacheServed(cached.updatedAt, { offline: true, refreshing: false });
         return cached.data as JsonMap;
       }
-      throw outcome.error;
+      throw err;
     }
-
-    // Timer expired while live request is still running (e.g., Render waking up): serve cached data now.
-    reportCacheServed(cached.updatedAt, { offline: false, refreshing: true });
-    livePromise.then(
-      () => reportBgRefreshDone(true),
-      () => reportBgRefreshDone(false),
-    );
-    return cached.data as JsonMap;
   }
 
   async post(path: string, body: JsonMap = {}, retry = false): Promise<JsonMap> {
@@ -493,13 +489,13 @@ export class AdminApi {
   }
 
   // ── الحلقات والحضور ──
-  async circles(): Promise<CircleSummary[]> {
-    const body = await this.get('circles/');
+  async circles(opts?: GetOptions): Promise<CircleSummary[]> {
+    const body = await this.get('circles/', undefined, opts);
     return asList(body.circles).map(parseCircleSummary);
   }
 
-  async circleDay(circleId: number, date: string): Promise<StudentsSheet> {
-    const body = await this.get(`circles/${circleId}/day/`, { date });
+  async circleDay(circleId: number, date: string, opts?: GetOptions): Promise<StudentsSheet> {
+    const body = await this.get(`circles/${circleId}/day/`, { date }, opts);
     return parseStudentsSheet(body);
   }
 
@@ -518,38 +514,49 @@ export class AdminApi {
     await this.post(`circles/${circleId}/attendance/`, { date, kind: 'teacher', status }, true);
   }
 
-  async circleStats(circleId: number, from: string, to: string): Promise<CircleStats> {
-    const body = await this.get(`circles/${circleId}/stats/`, { from, to });
+  async circleStats(circleId: number, from: string, to: string, opts?: GetOptions): Promise<CircleStats> {
+    const body = await this.get(`circles/${circleId}/stats/`, { from, to }, opts);
     return parseCircleStats(body);
   }
 
-  async absentees(date: string, circleId?: number): Promise<AbsenteesDay> {
-    const body = await this.get('absentees/', {
-      date,
-      circle_id: circleId != null ? String(circleId) : undefined,
-    });
+  async absentees(date: string, circleId?: number, opts?: GetOptions): Promise<AbsenteesDay> {
+    const body = await this.get(
+      'absentees/',
+      {
+        date,
+        circle_id: circleId != null ? String(circleId) : undefined,
+      },
+      opts,
+    );
     return parseAbsenteesDay(body);
   }
 
   // ── الطلاب ──
-  async students(opts: { q?: string; circleId?: number | null; status?: string; limit?: number; offset?: number } = {}): Promise<StudentsPage> {
-    const body = await this.get('students/', {
-      q: opts.q?.trim() || undefined,
-      circle_id: opts.circleId != null ? String(opts.circleId) : undefined,
-      status: opts.status ?? 'active',
-      limit: String(opts.limit ?? 50),
-      offset: String(opts.offset ?? 0),
-    });
+  async students(
+    opts: { q?: string; circleId?: number | null; status?: string; limit?: number; offset?: number } = {},
+    getOpts?: GetOptions,
+  ): Promise<StudentsPage> {
+    const body = await this.get(
+      'students/',
+      {
+        q: opts.q?.trim() || undefined,
+        circle_id: opts.circleId != null ? String(opts.circleId) : undefined,
+        status: opts.status ?? 'active',
+        limit: String(opts.limit ?? 50),
+        offset: String(opts.offset ?? 0),
+      },
+      getOpts,
+    );
     return parseStudentsPage(body);
   }
 
-  async studentProfile(id: number): Promise<StudentProfile> {
-    const body = await this.get(`students/${id}/`);
+  async studentProfile(id: number, opts?: GetOptions): Promise<StudentProfile> {
+    const body = await this.get(`students/${id}/`, undefined, opts);
     return parseStudentProfile(body);
   }
 
-  async withdrawnStudents(): Promise<{ id: number; name: string }[]> {
-    const body = await this.get('students/withdrawn/');
+  async withdrawnStudents(opts?: GetOptions): Promise<{ id: number; name: string }[]> {
+    const body = await this.get('students/withdrawn/', undefined, opts);
     const list = asList(body.students ?? body.items);
     return list.map((s) => ({
       id: Number(s.id ?? 0),
@@ -643,8 +650,8 @@ export class AdminApi {
   }
 
   // ── الأساتذة ──
-  async teachers(): Promise<TeacherRef[]> {
-    const body = await this.get('teachers/');
+  async teachers(opts?: GetOptions): Promise<TeacherRef[]> {
+    const body = await this.get('teachers/', undefined, opts);
     return asList(body.teachers).map((t) => ({
       id: Number(t.id),
       name: (t.name as string) ?? '',
@@ -665,8 +672,8 @@ export class AdminApi {
     await this.post(`teachers/${id}/delete/`);
   }
 
-  async teachersDaily(date?: string): Promise<JsonMap> {
-    return this.get('teachers/daily/', { date });
+  async teachersDaily(date?: string, opts?: GetOptions): Promise<JsonMap> {
+    return this.get('teachers/daily/', { date }, opts);
   }
 
   async saveTeacherDaily(payload: JsonMap): Promise<JsonMap> {
@@ -724,30 +731,37 @@ export class AdminApi {
   }
 
   // ── الإحصاءات العامة ──
-  async generalStats(opts: {
-    from?: string;
-    to?: string;
-    scope?: string;
-    who?: string;
-    sort?: string;
-    ageMin?: number | null;
-    ageMax?: number | null;
-  }): Promise<GeneralStats> {
-    const body = await this.get('stats/', {
-      from: opts.from,
-      to: opts.to,
-      scope: opts.scope ?? 'all',
-      who: opts.who ?? 'both',
-      sort: opts.sort ?? 'absence',
-      age_min: opts.ageMin != null ? String(opts.ageMin) : undefined,
-      age_max: opts.ageMax != null ? String(opts.ageMax) : undefined,
-    });
+  async generalStats(
+    opts: {
+      from?: string;
+      to?: string;
+      scope?: string;
+      who?: string;
+      sort?: string;
+      ageMin?: number | null;
+      ageMax?: number | null;
+    },
+    getOpts?: GetOptions,
+  ): Promise<GeneralStats> {
+    const body = await this.get(
+      'stats/',
+      {
+        from: opts.from,
+        to: opts.to,
+        scope: opts.scope ?? 'all',
+        who: opts.who ?? 'both',
+        sort: opts.sort ?? 'absence',
+        age_min: opts.ageMin != null ? String(opts.ageMin) : undefined,
+        age_max: opts.ageMax != null ? String(opts.ageMax) : undefined,
+      },
+      getOpts,
+    );
     return parseGeneralStats(body);
   }
 
   // ── الدورات ──
-  async courses(): Promise<JsonMap[]> {
-    const body = await this.get('courses/');
+  async courses(opts?: GetOptions): Promise<JsonMap[]> {
+    const body = await this.get('courses/', undefined, opts);
     return asList(body.courses);
   }
 
@@ -816,8 +830,8 @@ export class AdminApi {
   }
 
   // ── مجموعات واتساب ──
-  async whatsappGroups(): Promise<JsonMap> {
-    return this.get('whatsapp/groups/');
+  async whatsappGroups(opts?: GetOptions): Promise<JsonMap> {
+    return this.get('whatsapp/groups/', undefined, opts);
   }
 
   async saveWhatsappGeneral(inviteUrl: string): Promise<JsonMap> {

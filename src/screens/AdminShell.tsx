@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, CalendarX, Home, MoreHorizontal, Users } from 'lucide-react';
 import { CircleSummary, StudentItem } from '../core/appModels';
 import { useAuth } from '../core/auth';
+import { RESUME_SYNC_MIN_GAP_MS, SYNC_INTERVAL_MS, getSyncStatus, runPeriodicSync, setSyncOfflineFlag, shouldRunAutoSync } from '../core/sync';
 import { useFeedback } from '../components/Feedback';
 import { OfflineCacheBanner, SlowServerBanner } from '../components/ui';
 import { ThemeModeButton } from '../components/ThemeControls';
@@ -47,7 +48,7 @@ const TAB_TITLES: Record<TabKey, string> = {
 };
 
 export const AdminShell: React.FC = () => {
-  const { user, can, refreshMe } = useAuth();
+  const { user, api, can, refreshMe } = useAuth();
   const { toast } = useFeedback();
 
   const tabs = useMemo<TabDef[]>(() => {
@@ -72,32 +73,55 @@ export const AdminShell: React.FC = () => {
     }
   }, [tabs, activeTab]);
 
-  // Refresh /me/ on mount and when the app regains focus (throttled to avoid request storms).
+  const triggerManualSync = useCallback(() => {
+    if (!api || !user) return;
+    void runPeriodicSync(api, user, { force: true, onRefreshMe: refreshMe });
+  }, [api, user, refreshMe]);
+
+  // Periodic background sync + resume/online sync without blocking initial cached render.
   useEffect(() => {
-    let lastRefreshAt = Date.now();
-    refreshMe();
-    const maybeRefresh = () => {
-      const now = Date.now();
-      if (now - lastRefreshAt < 30_000) return;
-      lastRefreshAt = now;
-      refreshMe();
+    if (!api || !user) return;
+
+    const initialTimer = window.setTimeout(() => {
+      void runPeriodicSync(api, user, { force: false, onRefreshMe: refreshMe });
+    }, 1500);
+
+    const intervalId = window.setInterval(() => {
+      if (navigator.onLine !== false) {
+        void runPeriodicSync(api, user, { force: true, onRefreshMe: refreshMe });
+      }
+    }, SYNC_INTERVAL_MS);
+
+    const maybeSync = () => {
+      if (navigator.onLine === false) return;
+      if (shouldRunAutoSync(getSyncStatus().lastSyncAt, Date.now(), RESUME_SYNC_MIN_GAP_MS)) {
+        void runPeriodicSync(api, user, { force: false, onRefreshMe: refreshMe });
+      }
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') maybeRefresh();
+      if (document.visibilityState === 'visible') maybeSync();
     };
     const onOnline = () => {
-      lastRefreshAt = Date.now();
-      refreshMe();
+      setSyncOfflineFlag(false);
+      void runPeriodicSync(api, user, { force: true, onRefreshMe: refreshMe });
     };
-    window.addEventListener('focus', maybeRefresh);
+    const onOffline = () => {
+      setSyncOfflineFlag(true);
+    };
+
+    window.addEventListener('focus', maybeSync);
     window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('focus', maybeRefresh);
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', maybeSync);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [refreshMe]);
+  }, [api, user, refreshMe]);
 
   const pushRoute = useCallback((route: Route) => {
     setStack((prev) => [...prev, route]);
@@ -303,7 +327,7 @@ export const AdminShell: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0">
         <div className="px-3 sm:px-5 pt-2.5 pb-1 space-y-2 empty:hidden">
           <SlowServerBanner className="" />
-          <OfflineCacheBanner onRetry={() => { void refreshMe(); }} />
+          <OfflineCacheBanner onRetry={triggerManualSync} />
         </div>
 
         {currentRoute ? (

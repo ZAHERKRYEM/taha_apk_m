@@ -231,10 +231,15 @@ test('AdminApi serves cached GET data offline and invalidates after mutations', 
     assert.equal(lastStatus.active, true);
     assert.equal(lastStatus.offline, true);
 
-    // 3. Online 5xx falls back to cache
+    // 3. Online fresh cache returns instantly without hitting fetch; forceRefresh falls back to cache on 5xx
     setOnline(true);
+    const callsBeforeCachedHit = fetchCalls;
+    const instantCached = await api.circles();
+    assert.equal(fetchCalls, callsBeforeCachedHit, 'fresh cached GET must return immediately without network call');
+    assert.equal(instantCached[0].name, 'حلقة بدر');
+
     mode = 'fail500';
-    const fallbackCircles = await api.circles();
+    const fallbackCircles = await api.circles({ forceRefresh: true });
     assert.equal(fallbackCircles[0].name, 'حلقة بدر');
     assert.equal(lastStatus.active, true);
 
@@ -365,5 +370,34 @@ test('WhatsApp absentee template validator and parsers match backend schema', ()
   assert.equal(confirmed.queued, 1);
   assert.equal(confirmed.note, 'بدأ الإرسال في الخلفية.');
 });
+
+import { isCacheStale } from '../src/core/cache';
+import { shouldRunAutoSync } from '../src/core/sync';
+
+test('offline-first helpers: isCacheStale, shouldRunAutoSync, and PendingQueue.applyToSheet', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(isCacheStale(now - 5_000, now, 60_000), false);
+  assert.equal(isCacheStale(now - 60_000, now, 60_000), true);
+
+  assert.equal(shouldRunAutoSync(null, now, 60_000), true);
+  assert.equal(shouldRunAutoSync(now - 30_000, now, 60_000), false);
+  assert.equal(shouldRunAutoSync(now - 90_000, now, 60_000), true);
+
+  store.clear();
+  PendingQueue.push(1, '2026-12-19', 10, AttStatus.absent);
+  PendingQueue.push(1, '2026-12-19', null, AttStatus.present);
+  const baseSheet = {
+    teacher: { id: 9, name: 'أستاذ', status: null as AttStatus | null },
+    students: [
+      { id: 10, name: 'ط1', status: AttStatus.present as AttStatus | null },
+      { id: 11, name: 'ط2', status: null as AttStatus | null },
+    ],
+  };
+  const overlaid = PendingQueue.applyToSheet(baseSheet, 1, '2026-12-19');
+  assert.equal(overlaid.teacher?.status, AttStatus.present);
+  assert.equal(overlaid.students[0].status, AttStatus.absent);
+  assert.equal(overlaid.students[1].status, null);
+});
+
 
 

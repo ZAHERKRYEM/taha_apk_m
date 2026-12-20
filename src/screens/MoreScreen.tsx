@@ -1,11 +1,13 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronLeft,
   ClipboardCheck,
+  Database,
   Eye,
   GraduationCap,
   LogOut,
   Phone,
+  RefreshCw,
   Server,
   Sparkles,
   User,
@@ -15,8 +17,11 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useAuth } from '../core/auth';
+import { formatCacheAgeAr } from '../core/cache';
+import { PendingQueue } from '../core/pendingQueue';
+import { SyncStatus, runPeriodicSync, subscribeSyncStatus } from '../core/sync';
 import { useFeedback } from '../components/Feedback';
-import { AppCard, SectionTitle } from '../components/ui';
+import { AppCard, SectionTitle, Spinner } from '../components/ui';
 import { ThemeSettingsPanel } from '../components/ThemeControls';
 
 export type MoreDestination =
@@ -37,8 +42,20 @@ interface MoreScreenProps {
 }
 
 export const MoreScreen: React.FC<MoreScreenProps> = ({ onNavigate }) => {
-  const { user, can, serverUrl, logout } = useAuth();
-  const { confirm } = useFeedback();
+  const { user, api, can, serverUrl, refreshMe, logout } = useAuth();
+  const { confirm, toast } = useFeedback();
+  const [sync, setSync] = useState<SyncStatus>({ syncing: false, lastSyncAt: null, lastError: null, offline: false });
+  const [pendingCount, setPendingCount] = useState(PendingQueue.getCount());
+
+  useEffect(() => subscribeSyncStatus(setSync), []);
+  useEffect(() => PendingQueue.subscribe(setPendingCount), []);
+
+  const handleManualSync = async () => {
+    if (!api || !user) return;
+    const ok = await runPeriodicSync(api, user, { force: true, onRefreshMe: refreshMe });
+    if (ok) toast('تمت مزامنة البيانات محلياً بنجاح.');
+    else toast('لا يوجد اتصال حالياً — تستمر البيانات المحفوظة بالعمل.');
+  };
 
   const tile = (
     icon: React.ReactNode,
@@ -108,6 +125,42 @@ export const MoreScreen: React.FC<MoreScreenProps> = ({ onNavigate }) => {
       <SectionTitle text="المظهر" />
       <AppCard>
         <ThemeSettingsPanel />
+      </AppCard>
+
+      <SectionTitle text="المزامنة والتخزين المحلي" />
+      <AppCard className="space-y-3">
+        <div className="flex items-start gap-3">
+          <Database className="w-5 h-5 text-primary-dark shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[14.5px] font-bold text-ink">
+              {sync.syncing
+                ? 'جارٍ تحديث الكاش المحلي…'
+                : sync.lastSyncAt
+                  ? `آخر مزامنة: ${formatCacheAgeAr(sync.lastSyncAt)}`
+                  : 'لم تتم مزامنة كاملة بعد'}
+            </div>
+            <p className="text-xs text-muted mt-0.5 leading-relaxed">
+              تُفتح الصفحات مباشرة من التخزين المحلي، وتتم المزامنة تلقائياً كل 15 دقيقة عند توفر الإنترنت.
+            </p>
+            {pendingCount > 0 && (
+              <div className="mt-1.5 text-xs font-bold text-warning">
+                تغييرات حضور محفوظة محلياً بانتظار الإرسال: {pendingCount}
+              </div>
+            )}
+            {sync.lastError && !sync.syncing && (
+              <div className="mt-1 text-xs text-muted">{sync.lastError}</div>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleManualSync}
+          disabled={sync.syncing}
+          className="w-full min-h-[42px] rounded-xl border border-primary text-primary-dark hover:bg-bg-alt text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+        >
+          {sync.syncing ? <Spinner className="w-4 h-4" /> : <RefreshCw className="w-4 h-4" />}
+          <span>{sync.syncing ? 'جارٍ المزامنة…' : 'مزامنة البيانات الآن'}</span>
+        </button>
       </AppCard>
 
       <SectionTitle text="الحساب" />

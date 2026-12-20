@@ -114,6 +114,12 @@ export function isOfflineBrowser(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
+export const DEFAULT_CACHE_TTL_MS = 10 * 60 * 1000;
+
+export function isCacheStale(updatedAt: number, now = Date.now(), maxAgeMs = DEFAULT_CACHE_TTL_MS): boolean {
+  return now - updatedAt >= maxAgeMs;
+}
+
 export function isNetworkOrServerStatusError(statusCode: number | null | undefined): boolean {
   return statusCode == null || statusCode >= 500;
 }

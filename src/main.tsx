@@ -8,3 +8,16 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>,
 );
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  const isNative = typeof cap?.isNativePlatform === 'function' && cap.isNativePlatform();
+  if (!isNative && import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        // Ignore SW registration failures in restricted environments
+      });
+    });
+  }
+}
+

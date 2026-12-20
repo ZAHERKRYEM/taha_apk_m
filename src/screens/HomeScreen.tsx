@@ -22,6 +22,7 @@ import { useAuth } from '../core/auth';
 import { computeDashboardMetrics, getFirstActionableCircle, statusBreakdownEntries } from '../core/dashboard';
 import { PendingQueue } from '../core/pendingQueue';
 import { GeneralStats } from '../core/statsModels';
+import { subscribeSyncCompleted } from '../core/sync';
 import { addDays, errText, isoDate, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
 import { StudentsSheet } from '../models';
 import { useFeedback } from '../components/Feedback';
@@ -66,28 +67,32 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
     async (isRefresh = false) => {
       if (!api) return;
       const gen = ++genRef.current;
+      const getOpts = isRefresh ? { forceRefresh: true } : undefined;
       setError(null);
       if (isRefresh) setRefreshing(true);
       else if (!hasCirclesRef.current) setLoading(true);
       try {
-        await PendingQueue.flush(api);
-        const list = await api.circles();
+        // Non-blocking upload of pending offline changes when online
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          void PendingQueue.flush(api);
+        }
+        const list = await api.circles(getOpts);
         if (gen !== genRef.current) return;
         hasCirclesRef.current = list.length > 0;
         setCircles(list);
-        setDays({});
         setLoading(false);
 
-        // Load each circle sheet for selectedDate in parallel
+        // Load each circle sheet for selectedDate in parallel (cache-first => instant)
         await Promise.all(
           list.map(async (c) => {
             try {
-              const sheet = await api.circleDay(c.id, selectedIso);
+              const raw = await api.circleDay(c.id, selectedIso, getOpts);
+              const sheet = PendingQueue.applyToSheet(raw, c.id, selectedIso);
               if (gen === genRef.current) {
                 setDays((prev) => ({ ...prev, [c.id]: sheet }));
               }
             } catch {
-              // keep row in loading state gracefully
+              // keep previous/loading row gracefully
             }
           }),
         );
@@ -95,7 +100,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
         // Optional waiting/withdrawn students count
         if (can('students.read')) {
           api
-            .withdrawnStudents()
+            .withdrawnStudents(getOpts)
             .then((rows) => {
               if (gen === genRef.current) setWaitingCount(rows.length);
             })
@@ -106,7 +111,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
         if (can('stats.read')) {
           const fromIso = isoDate(addDays(selectedDate, -29));
           api
-            .generalStats({ from: fromIso, to: selectedIso, scope: 'all', who: 'both', sort: 'absence' })
+            .generalStats({ from: fromIso, to: selectedIso, scope: 'all', who: 'both', sort: 'absence' }, getOpts)
             .then((gs) => {
               if (gen === genRef.current) setGeneral(gs);
             })
@@ -115,17 +120,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
       } catch (e) {
         if (gen !== genRef.current) return;
         setLoading(false);
-        setError(errText(e));
+        if (!hasCirclesRef.current) setError(errText(e));
+        else toast(errText(e));
       } finally {
         if (gen === genRef.current) setRefreshing(false);
       }
     },
-    [api, can, selectedDate, selectedIso],
+    [api, can, selectedDate, selectedIso, toast],
   );
 
   useEffect(() => {
     load(false);
   }, [load]);
+
+  // Smoothly refresh dashboard when periodic background sync saves fresh data
+  useEffect(
+    () =>
+      subscribeSyncCompleted(() => {
+        void load(false);
+      }),
+    [load],
+  );
 
   const metrics = useMemo(() => computeDashboardMetrics(circles, days), [circles, days]);
   const breakdown = useMemo(() => statusBreakdownEntries(metrics.counts), [metrics.counts]);

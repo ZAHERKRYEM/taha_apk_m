@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 import { AbsenteeGroup, AbsenteesDay } from '../core/appModels';
 import { useAuth } from '../core/auth';
+import { subscribeSyncCompleted } from '../core/sync';
 import { addDays, errText, isoDate, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
 import { AttStatus, STATUS_COLORS } from '../models';
 import { useFeedback } from '../components/Feedback';
@@ -60,6 +61,14 @@ export const AbsenteesScreen: React.FC<AbsenteesScreenProps> = ({ onOpenStudent 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(
+    () =>
+      subscribeSyncCompleted(() => {
+        void load();
+      }),
+    [load],
+  );
 
   const shift = (days: number) => {
     const next = addDays(date, days);

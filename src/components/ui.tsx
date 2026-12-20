@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CloudOff, Inbox, RefreshCw, ArrowRight, WifiOff } from 'lucide-react';
 import { subscribeServerSlow } from '../core/api';
 import { CacheStatus, formatCacheAgeAr, subscribeCacheStatus } from '../core/cache';
+import { SyncStatus, subscribeSyncStatus } from '../core/sync';
 
 export const SlowServerBanner: React.FC<{ className?: string }> = ({ className = 'mb-3' }) => {
   const [slow, setSlow] = useState(false);
@@ -16,46 +17,60 @@ export const SlowServerBanner: React.FC<{ className?: string }> = ({ className =
 };
 
 export const OfflineCacheBanner: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => {
-  const [status, setStatus] = useState<CacheStatus>({
+  const [cacheStatus, setCacheStatus] = useState<CacheStatus>({
     active: false,
     refreshing: false,
     offline: false,
     lastUpdatedAt: null,
   });
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>({
+    syncing: false,
+    lastSyncAt: null,
+    lastError: null,
+    offline: false,
+  });
   const [, setTick] = useState(0);
 
-  useEffect(() => subscribeCacheStatus(setStatus), []);
+  useEffect(() => subscribeCacheStatus(setCacheStatus), []);
+  useEffect(() => subscribeSyncStatus(setSyncStatus), []);
+
+  const lastTs = syncStatus.lastSyncAt ?? cacheStatus.lastUpdatedAt;
+  const visible = cacheStatus.active || syncStatus.offline || syncStatus.syncing;
 
   useEffect(() => {
-    if (!status.active || status.lastUpdatedAt === null) return;
+    if (!visible || lastTs === null) return;
     const id = window.setInterval(() => setTick((n) => n + 1), 60_000);
     return () => window.clearInterval(id);
-  }, [status.active, status.lastUpdatedAt]);
+  }, [visible, lastTs]);
 
-  if (!status.active) return null;
+  if (!visible) return null;
 
-  const age = status.lastUpdatedAt !== null ? formatCacheAgeAr(status.lastUpdatedAt) : '';
+  const isBusy = syncStatus.syncing || cacheStatus.refreshing;
+  const isOffline = syncStatus.offline || cacheStatus.offline;
+  const age = lastTs !== null ? formatCacheAgeAr(lastTs) : '';
 
   return (
     <div className="w-full px-3 py-2 rounded-[10px] bg-bg-alt border border-accent-light flex items-center gap-2.5">
-      {status.refreshing ? (
+      {isBusy ? (
         <div className="w-3.5 h-3.5 rounded-full border-2 border-primary border-t-transparent animate-spin shrink-0" />
       ) : (
         <WifiOff className="w-4 h-4 text-primary-dark shrink-0" />
       )}
       <span className="text-[12.5px] text-ink flex-1 min-w-0 leading-snug">
-        {status.refreshing
-          ? `تُعرض بيانات محفوظة${age ? ` (${age})` : ''} — جارٍ التحديث في الخلفية…`
-          : `بيانات محفوظة بدون اتصال${age ? ` · آخر تحديث ${age}` : ''}`}
+        {isBusy
+          ? `جارٍ مزامنة البيانات محلياً${age ? ` · آخر مزامنة ${age}` : ''}…`
+          : isOffline
+            ? `وضع بدون اتصال — تعمل البيانات المحفوظة${age ? ` · آخر مزامنة ${age}` : ''}`
+            : `تُعرض بيانات محفوظة${age ? ` · آخر مزامنة ${age}` : ''}`}
       </span>
-      {!status.refreshing && onRetry && (
+      {!isBusy && onRetry && (
         <button
           type="button"
           onClick={onRetry}
           className="text-[12px] font-bold text-primary-dark hover:text-primary-deep px-2 py-1 rounded-lg hover:bg-white/70 transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1"
         >
           <RefreshCw className="w-3.5 h-3.5" />
-          <span>تحديث</span>
+          <span>مزامنة</span>
         </button>
       )}
     </div>
