@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminApi, ApiException } from './api';
 import { AppUser, appUserToJson, hasAppAccess, parseAppUser, userCan } from './appModels';
+import { clearOfflineCache } from './cache';
 
 const K_SERVER = 'taha_server_url';
 const K_TOKEN = 'taha_token';
@@ -46,6 +47,7 @@ function clearToken(): void {
   } catch {
     // ignore
   }
+  void clearOfflineCache();
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -152,6 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           clearToken();
         });
       };
+      void clearOfflineCache();
       apiRef.current = api;
       setServerUrl(url);
       setApiState(api);

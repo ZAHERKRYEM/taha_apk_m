@@ -27,6 +27,20 @@ import {
   parseStudentsPage,
 } from './appModels';
 import { GeneralStats, parseGeneralStats } from './statsModels';
+import {
+  buildCacheKey,
+  getCacheEpoch,
+  getInvalidationPrefixes,
+  invalidateCacheByPrefixes,
+  isNetworkOrServerStatusError,
+  isOfflineBrowser,
+  readCache,
+  reportBgRefreshDone,
+  reportCacheServed,
+  reportLiveSuccess,
+  shouldCachePath,
+  writeCache,
+} from './cache';
 
 export class ApiException extends Error {
   readonly statusCode: number | null;
@@ -139,6 +153,7 @@ export class AdminApi {
   private static readonly prefix = 'api/app/v1/';
   private static readonly attemptTimeoutMs = 45000;
   private static readonly maxAttempts = 3;
+  private static readonly cacheGraceMs = 1800;
 
   baseUrl: string;
   token: string | null;
@@ -271,12 +286,89 @@ export class AdminApi {
 
   async get(path: string, query?: Record<string, string | undefined | null>): Promise<JsonMap> {
     const url = this.buildUrl(path, query);
-    return this.send((signal) => fetch(url, { method: 'GET', headers: this.headers(), signal }));
+    const cacheable = shouldCachePath(path);
+    const fetchLive = () => this.send((signal) => fetch(url, { method: 'GET', headers: this.headers(), signal }));
+
+    if (!cacheable) {
+      const fresh = await fetchLive();
+      if (path.replace(/^\/+/, '').startsWith('me/')) {
+        reportLiveSuccess();
+      }
+      return fresh;
+    }
+
+    const key = buildCacheKey(this.token, url);
+    const epoch = getCacheEpoch();
+    const cached = await readCache(key);
+
+    if (isOfflineBrowser()) {
+      if (cached) {
+        reportCacheServed(cached.updatedAt, { offline: true, refreshing: false });
+        return cached.data as JsonMap;
+      }
+      throw new ApiException('لا يوجد اتصال بالإنترنت ولا توجد بيانات محفوظة لهذه الصفحة.', null);
+    }
+
+    const livePromise = fetchLive();
+    livePromise.then(
+      (fresh) => {
+        void writeCache(key, fresh, epoch);
+      },
+      () => {
+        // Handled below or in background refresh branch
+      },
+    );
+
+    if (!cached) {
+      const fresh = await livePromise;
+      reportLiveSuccess();
+      return fresh;
+    }
+
+    // Fast fallback: if server responds quickly, return fresh data; if slow/down, serve cache immediately.
+    let timerId: number | null = null;
+    const outcome = await Promise.race<
+      | { kind: 'fresh'; data: JsonMap }
+      | { kind: 'error'; error: unknown }
+      | { kind: 'timeout' }
+    >([
+      livePromise.then(
+        (data) => ({ kind: 'fresh' as const, data }),
+        (error) => ({ kind: 'error' as const, error }),
+      ),
+      new Promise<{ kind: 'timeout' }>((resolve) => {
+        timerId = window.setTimeout(() => resolve({ kind: 'timeout' }), AdminApi.cacheGraceMs);
+      }),
+    ]);
+
+    if (timerId !== null) window.clearTimeout(timerId);
+
+    if (outcome.kind === 'fresh') {
+      reportLiveSuccess();
+      return outcome.data;
+    }
+
+    if (outcome.kind === 'error') {
+      const statusCode = (outcome.error as { statusCode?: number | null })?.statusCode;
+      if (isNetworkOrServerStatusError(statusCode)) {
+        reportCacheServed(cached.updatedAt, { offline: true, refreshing: false });
+        return cached.data as JsonMap;
+      }
+      throw outcome.error;
+    }
+
+    // Timer expired while live request is still running (e.g., Render waking up): serve cached data now.
+    reportCacheServed(cached.updatedAt, { offline: false, refreshing: true });
+    livePromise.then(
+      () => reportBgRefreshDone(true),
+      () => reportBgRefreshDone(false),
+    );
+    return cached.data as JsonMap;
   }
 
   async post(path: string, body: JsonMap = {}, retry = false): Promise<JsonMap> {
     const url = this.buildUrl(path);
-    return this.send(
+    const res = await this.send(
       (signal) =>
         fetch(url, {
           method: 'POST',
@@ -286,6 +378,11 @@ export class AdminApi {
         }),
       retry,
     );
+    const prefixes = getInvalidationPrefixes(path);
+    if (prefixes.length > 0) {
+      void invalidateCacheByPrefixes(prefixes);
+    }
+    return res;
   }
 
   async downloadFile(

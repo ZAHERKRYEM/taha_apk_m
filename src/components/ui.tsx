@@ -1,15 +1,63 @@
 import React, { useEffect, useState } from 'react';
-import { CloudOff, Inbox, RefreshCw, ArrowRight } from 'lucide-react';
+import { CloudOff, Inbox, RefreshCw, ArrowRight, WifiOff } from 'lucide-react';
 import { subscribeServerSlow } from '../core/api';
+import { CacheStatus, formatCacheAgeAr, subscribeCacheStatus } from '../core/cache';
 
-export const SlowServerBanner: React.FC = () => {
+export const SlowServerBanner: React.FC<{ className?: string }> = ({ className = 'mb-3' }) => {
   const [slow, setSlow] = useState(false);
   useEffect(() => subscribeServerSlow(setSlow), []);
   if (!slow) return null;
   return (
-    <div className="w-full mb-3 px-3 py-2.5 rounded-[10px] bg-warning-bg border border-warning flex items-center gap-2.5">
+    <div className={`w-full ${className} px-3 py-2.5 rounded-[10px] bg-warning-bg border border-warning flex items-center gap-2.5`}>
       <div className="w-4 h-4 rounded-full border-2 border-warning border-t-transparent animate-spin shrink-0" />
       <span className="text-[12.5px] text-ink">الخادم يستيقظ من السكون… قد يستغرق الأمر نحو دقيقة.</span>
+    </div>
+  );
+};
+
+export const OfflineCacheBanner: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => {
+  const [status, setStatus] = useState<CacheStatus>({
+    active: false,
+    refreshing: false,
+    offline: false,
+    lastUpdatedAt: null,
+  });
+  const [, setTick] = useState(0);
+
+  useEffect(() => subscribeCacheStatus(setStatus), []);
+
+  useEffect(() => {
+    if (!status.active || status.lastUpdatedAt === null) return;
+    const id = window.setInterval(() => setTick((n) => n + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, [status.active, status.lastUpdatedAt]);
+
+  if (!status.active) return null;
+
+  const age = status.lastUpdatedAt !== null ? formatCacheAgeAr(status.lastUpdatedAt) : '';
+
+  return (
+    <div className="w-full px-3 py-2 rounded-[10px] bg-bg-alt border border-accent-light flex items-center gap-2.5">
+      {status.refreshing ? (
+        <div className="w-3.5 h-3.5 rounded-full border-2 border-primary border-t-transparent animate-spin shrink-0" />
+      ) : (
+        <WifiOff className="w-4 h-4 text-primary-dark shrink-0" />
+      )}
+      <span className="text-[12.5px] text-ink flex-1 min-w-0 leading-snug">
+        {status.refreshing
+          ? `تُعرض بيانات محفوظة${age ? ` (${age})` : ''} — جارٍ التحديث في الخلفية…`
+          : `بيانات محفوظة بدون اتصال${age ? ` · آخر تحديث ${age}` : ''}`}
+      </span>
+      {!status.refreshing && onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="text-[12px] font-bold text-primary-dark hover:text-primary-deep px-2 py-1 rounded-lg hover:bg-white/70 transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>تحديث</span>
+        </button>
+      )}
     </div>
   );
 };

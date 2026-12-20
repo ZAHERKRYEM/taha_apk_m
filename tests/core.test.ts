@@ -137,3 +137,122 @@ test('hasAppAccess grants access based on capabilities across all 5 roles and bl
   assert.equal(hasAppAccess(empty), false);
 });
 
+import {
+  buildCacheKey,
+  clearOfflineCache,
+  formatCacheAgeAr,
+  getInvalidationPrefixes,
+  readCache,
+  shouldCachePath,
+  subscribeCacheStatus,
+} from '../src/core/cache';
+
+test('cache helpers filter endpoints, canonicalize scoped keys, and format Arabic ages', () => {
+  assert.equal(shouldCachePath('circles/'), true);
+  assert.equal(shouldCachePath('students/'), true);
+  assert.equal(shouldCachePath('students/12/recitations/'), true);
+  assert.equal(shouldCachePath('stats/'), true);
+  assert.equal(shouldCachePath('absentees/'), true);
+  assert.equal(shouldCachePath('courses/'), true);
+  assert.equal(shouldCachePath('teachers/daily/'), true);
+  assert.equal(shouldCachePath('whatsapp/groups/'), true);
+
+  assert.equal(shouldCachePath('auth/login/'), false);
+  assert.equal(shouldCachePath('me/'), false);
+  assert.equal(shouldCachePath('ping/'), false);
+  assert.equal(shouldCachePath('assistant/meta/'), false);
+  assert.equal(shouldCachePath('whatsapp/groups/status/'), false);
+  assert.equal(shouldCachePath('exports/stats.pdf'), false);
+
+  const k1 = buildCacheKey('secret-token-1', 'https://example.com/api/app/v1/students/?b=2&a=1');
+  const k2 = buildCacheKey('secret-token-1', 'https://example.com/api/app/v1/students/?a=1&b=2');
+  const k3 = buildCacheKey('secret-token-2', 'https://example.com/api/app/v1/students/?a=1&b=2');
+  assert.equal(k1, k2);
+  assert.notEqual(k1, k3);
+  assert.equal(k1.includes('secret-token-1'), false);
+
+  assert.ok(getInvalidationPrefixes('circles/1/attendance/').includes('absentees/'));
+  assert.ok(getInvalidationPrefixes('recitations/add/').includes('students/'));
+  assert.ok(getInvalidationPrefixes('courses/3/update/').includes('courses/'));
+  assert.ok(getInvalidationPrefixes('accounts/viewers/create/').includes('accounts/viewers/'));
+
+  const now = 1_700_000_000_000;
+  assert.equal(formatCacheAgeAr(now - 20_000, now), 'الآن');
+  assert.equal(formatCacheAgeAr(now - 60_000, now), 'منذ دقيقة');
+  assert.equal(formatCacheAgeAr(now - 5 * 60_000, now), 'منذ 5 دقائق');
+  assert.equal(formatCacheAgeAr(now - 2 * 3_600_000, now), 'منذ ساعتين');
+  assert.equal(formatCacheAgeAr(now - 3 * 86_400_000, now), 'منذ 3 أيام');
+});
+
+test('AdminApi serves cached GET data offline and invalidates after mutations', async () => {
+  await clearOfflineCache();
+  const origFetch = globalThis.fetch;
+  const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let fetchCalls = 0;
+  let mode: 'ok' | 'fail500' = 'ok';
+  let lastStatus = { active: false, refreshing: false, offline: false, lastUpdatedAt: null as number | null };
+  const unsub = subscribeCacheStatus((s) => { lastStatus = s; });
+
+  const setOnline = (online: boolean) => {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { onLine: online },
+    });
+  };
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetchCalls++;
+    const u = String(input);
+    if (mode === 'fail500') {
+      return new Response(JSON.stringify({ ok: false, error: 'down' }), { status: 500 });
+    }
+    if (u.includes('/circles/create/')) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true, circles: [{ id: 7, name: 'حلقة بدر', teacher_name: 'أستاذ', student_count: 12 }] }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    setOnline(true);
+    const api = new AdminApi('https://cache-test.example', 'tok-abc');
+
+    // 1. Online fetch stores result in cache
+    const live = await api.circles();
+    assert.equal(live.length, 1);
+    assert.equal(live[0].name, 'حلقة بدر');
+    assert.equal(lastStatus.active, false);
+
+    // 2. Offline fetch returns cached data immediately without calling fetch
+    const callsBeforeOffline = fetchCalls;
+    setOnline(false);
+    const offlineCircles = await api.circles();
+    assert.equal(fetchCalls, callsBeforeOffline);
+    assert.equal(offlineCircles[0].name, 'حلقة بدر');
+    assert.equal(lastStatus.active, true);
+    assert.equal(lastStatus.offline, true);
+
+    // 3. Online 5xx falls back to cache
+    setOnline(true);
+    mode = 'fail500';
+    const fallbackCircles = await api.circles();
+    assert.equal(fallbackCircles[0].name, 'حلقة بدر');
+    assert.equal(lastStatus.active, true);
+
+    // 4. Online mutation invalidates cached circles
+    mode = 'ok';
+    await api.createCircle({ name: 'حلقة جديدة', displayOrder: 2 });
+    // Let fire-and-forget invalidation complete
+    await new Promise((r) => globalThis.setTimeout(r, 10));
+    const key = buildCacheKey('tok-abc', 'https://cache-test.example/api/app/v1/circles/');
+    assert.equal(await readCache(key), null);
+
+    // 5. clearOfflineCache resets status and removes entries
+    await clearOfflineCache();
+    assert.equal(lastStatus.active, false);
+  } finally {
+    unsub();
+    globalThis.fetch = origFetch;
+    if (origNav) Object.defineProperty(globalThis, 'navigator', origNav);
+  }
+});
+

@@ -3,7 +3,7 @@ import { BarChart3, CalendarX, Home, MoreHorizontal, Users } from 'lucide-react'
 import { CircleSummary, StudentItem } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { useFeedback } from '../components/Feedback';
-import { SlowServerBanner } from '../components/ui';
+import { OfflineCacheBanner, SlowServerBanner } from '../components/ui';
 import { HomeScreen } from './HomeScreen';
 import { CircleDayScreen } from './CircleDayScreen';
 import { StudentsScreen } from './StudentsScreen';
@@ -84,10 +84,16 @@ export const AdminShell: React.FC = () => {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') maybeRefresh();
     };
+    const onOnline = () => {
+      lastRefreshAt = Date.now();
+      refreshMe();
+    };
     window.addEventListener('focus', maybeRefresh);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('focus', maybeRefresh);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [refreshMe]);
@@ -280,8 +286,9 @@ export const AdminShell: React.FC = () => {
 
       {/* Main viewport */}
       <div className="flex-1 flex flex-col min-w-0">
-        <div className="px-3 sm:px-5 pt-2.5 empty:hidden">
-          <SlowServerBanner />
+        <div className="px-3 sm:px-5 pt-2.5 pb-1 space-y-2 empty:hidden">
+          <SlowServerBanner className="" />
+          <OfflineCacheBanner onRetry={() => { void refreshMe(); }} />
         </div>
 
         {currentRoute ? (
