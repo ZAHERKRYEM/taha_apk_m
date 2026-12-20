@@ -280,7 +280,9 @@ export const AdminShell: React.FC = () => {
 
       {/* Main viewport */}
       <div className="flex-1 flex flex-col min-w-0">
-        <SlowServerBanner />
+        <div className="px-3 sm:px-5 pt-2.5 empty:hidden">
+          <SlowServerBanner />
+        </div>
 
         {currentRoute ? (
           <main className="flex-1 min-w-0">{renderPushed(currentRoute)}</main>
