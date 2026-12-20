@@ -1,0 +1,11 @@
+{
+	"appId": "com.masjidtaha.taha_teacher_app",
+	"appName": "طه",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#FAF7F2"
+	}
+}

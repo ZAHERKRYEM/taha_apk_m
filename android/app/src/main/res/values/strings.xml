@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">طه</string>
+    <string name="title_activity_main">طه</string>
+    <string name="package_name">com.masjidtaha.taha_teacher_app</string>
+    <string name="custom_url_scheme">com.masjidtaha.taha_teacher_app</string>
+</resources>
