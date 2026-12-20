@@ -11,7 +11,7 @@ export const WeekStrip: React.FC<{ cells: HistoryCell[]; rate: number | null }> 
           title={`${prettyIso(c.date)} — ${c.status ? ATT_STATUS_LABEL[c.status] : 'بلا تسجيل'}`}
           className="w-3 h-3 rounded-full shrink-0"
           style={{
-            backgroundColor: c.status ? `${STATUS_COLORS[c.status].main}D9` : '#F1E9DD',
+            backgroundColor: c.status ? `color-mix(in srgb, ${STATUS_COLORS[c.status].main} 88%, transparent)` : 'var(--color-bg-alt)',
           }}
         />
       ))}
@@ -20,8 +20,8 @@ export const WeekStrip: React.FC<{ cells: HistoryCell[]; rate: number | null }> 
       dir="ltr"
       className="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums shrink-0"
       style={{
-        backgroundColor: rate == null ? '#F1E9DD' : '#E7F0E9',
-        color: rate == null ? '#9C8A71' : '#5A9367',
+        backgroundColor: rate == null ? 'var(--color-bg-alt)' : 'var(--color-success-bg)',
+        color: rate == null ? 'var(--color-muted)' : 'var(--color-success)',
       }}
     >
       {rate == null ? '—' : `${rate}%`}

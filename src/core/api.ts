@@ -19,12 +19,16 @@ import {
   SabrItem,
   StudentProfile,
   StudentsPage,
+  WhatsappAbsentConfirmResult,
+  WhatsappAbsentPreview,
   parseAbsenteesDay,
   parseAppUser,
   parseCircleSummary,
   parseSabrItem,
   parseStudentProfile,
   parseStudentsPage,
+  parseWhatsappAbsentConfirmResult,
+  parseWhatsappAbsentPreview,
 } from './appModels';
 import { GeneralStats, parseGeneralStats } from './statsModels';
 import {
@@ -826,6 +830,31 @@ export class AdminApi {
 
   async whatsappGroupsStatus(query?: Record<string, string | undefined | null>): Promise<JsonMap> {
     return this.get('whatsapp/groups/status/', query);
+  }
+
+  async previewWhatsappAbsent(opts: {
+    date: string;
+    circleId?: number | null;
+    message: string;
+  }): Promise<WhatsappAbsentPreview> {
+    const payload: JsonMap = {
+      date: opts.date,
+      message: opts.message,
+    };
+    if (opts.circleId != null) payload.circle_id = opts.circleId;
+    const body = await this.post('whatsapp/absent/preview/', payload);
+    return parseWhatsappAbsentPreview(body);
+  }
+
+  async confirmWhatsappAbsent(opts: {
+    token: string;
+    recipients: number[];
+  }): Promise<WhatsappAbsentConfirmResult> {
+    const body = await this.post('whatsapp/absent/confirm/', {
+      token: opts.token,
+      recipients: opts.recipients,
+    });
+    return parseWhatsappAbsentConfirmResult(body);
   }
 
   // ── التصدير ──

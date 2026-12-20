@@ -3,6 +3,7 @@ import { Eye, EyeOff, Lock, Server, Settings, User } from 'lucide-react';
 import { useAuth } from '../core/auth';
 import { errText } from '../core/util';
 import { AppCard, SlowServerBanner, Spinner, inputClass, primaryBtnClass } from '../components/ui';
+import { ThemeModeButton } from '../components/ThemeControls';
 
 export const LoginScreen: React.FC = () => {
   const { serverUrl, login } = useAuth();
@@ -32,7 +33,10 @@ export const LoginScreen: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 py-10">
+    <div className="min-h-screen relative flex items-center justify-center px-4 py-10">
+      <div className="absolute top-4 left-4">
+        <ThemeModeButton />
+      </div>
       <div className="w-full max-w-[420px]">
         <div className="flex flex-col items-center text-center mb-6">
           <img

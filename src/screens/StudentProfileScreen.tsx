@@ -352,7 +352,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
                       title={`${prettyIso(a.date)} — ${a.status ? ATT_STATUS_LABEL[a.status] : ''}`}
                       className="w-3.5 h-3.5 rounded-full"
                       style={{
-                        backgroundColor: a.status ? `${STATUS_COLORS[a.status].main}D9` : '#F1E9DD',
+                        backgroundColor: a.status ? `color-mix(in srgb, ${STATUS_COLORS[a.status].main} 88%, transparent)` : 'var(--color-bg-alt)',
                       }}
                     />
                   ))}

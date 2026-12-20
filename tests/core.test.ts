@@ -256,3 +256,114 @@ test('AdminApi serves cached GET data offline and invalidates after mutations', 
   }
 });
 
+import { THEME_PALETTES, getThemeBgColor, isValidPalette, isValidThemeMode } from '../src/core/theme';
+
+test('theme helpers validate palettes and modes matching the base site', () => {
+  assert.deepEqual(
+    THEME_PALETTES.map((p) => p.id),
+    ['brown', 'navy', 'green', 'purple'],
+  );
+  assert.equal(isValidPalette('navy'), true);
+  assert.equal(isValidPalette('purple'), true);
+  assert.equal(isValidPalette('neon'), false);
+  assert.equal(isValidThemeMode('dark'), true);
+  assert.equal(isValidThemeMode('light'), true);
+  assert.equal(isValidThemeMode('auto'), false);
+
+  assert.equal(getThemeBgColor('brown', 'light'), '#FAF7F2');
+  assert.equal(getThemeBgColor('brown', 'dark'), '#1E1916');
+  assert.equal(getThemeBgColor('navy', 'light'), '#F3EADB');
+  assert.equal(getThemeBgColor('green', 'dark'), '#151E19');
+  assert.equal(getThemeBgColor('purple', 'light'), '#F7F1F8');
+});
+
+import { computeDashboardMetrics, getFirstActionableCircle } from '../src/core/dashboard';
+
+test('computeDashboardMetrics aggregates KPI counts and flags incomplete/empty circles accurately', () => {
+  const circles = [
+    { id: 1, name: 'أبي', teacherNames: ['أحمد'], teacherName: 'أحمد', studentCount: 2, description: '', displayOrder: 1, whatsappGroupInvite: '' },
+    { id: 2, name: 'ابن ذكوان', teacherNames: ['عمر'], teacherName: 'عمر', studentCount: 2, description: '', displayOrder: 2, whatsappGroupInvite: '' },
+    { id: 3, name: 'فارغة', teacherNames: [], teacherName: '', studentCount: 0, description: '', displayOrder: 3, whatsappGroupInvite: '' },
+  ];
+  const days = {
+    1: {
+      date: '2026-12-19',
+      circle: { id: 1, name: 'أبي', teacherName: 'أحمد', studentCount: 2 },
+      teacher: { id: 10, name: 'أحمد', status: AttStatus.present },
+      students: [
+        { id: 101, name: 'ط1', status: AttStatus.present, history: [], historyRate: null, lastPage: null },
+        { id: 102, name: 'ط2', status: AttStatus.absent, history: [], historyRate: null, lastPage: null },
+      ],
+    },
+    2: {
+      date: '2026-12-19',
+      circle: { id: 2, name: 'ابن ذكوان', teacherName: 'عمر', studentCount: 2 },
+      teacher: { id: 11, name: 'عمر', status: null },
+      students: [
+        { id: 201, name: 'ط3', status: AttStatus.late, history: [], historyRate: null, lastPage: null },
+        { id: 202, name: 'ط4', status: null, history: [], historyRate: null, lastPage: null },
+      ],
+    },
+    3: {
+      date: '2026-12-19',
+      circle: { id: 3, name: 'فارغة', teacherName: '', studentCount: 0 },
+      teacher: null,
+      students: [],
+    },
+  };
+
+  const m = computeDashboardMetrics(circles, days);
+  assert.equal(m.totalStudents, 4);
+  assert.equal(m.totalRecorded, 3);
+  assert.equal(m.counts.present, 1);
+  assert.equal(m.counts.absent, 1);
+  assert.equal(m.counts.late, 1);
+  assert.equal(m.counts.unrecorded, 1);
+  assert.equal(m.eligibleCircles, 2);
+  assert.equal(m.completedCount, 1);
+  assert.equal(m.incompleteCircles.length, 1);
+  assert.equal(m.incompleteCircles[0].circle.id, 2);
+  assert.equal(m.incompleteCircles[0].teacherMissing, true);
+  assert.equal(m.circleRows[2].state, 'empty');
+  assert.equal(getFirstActionableCircle(m)?.id, 2);
+});
+
+import {
+  DEFAULT_WHATSAPP_ABSENT_MESSAGE,
+  parseWhatsappAbsentConfirmResult,
+  parseWhatsappAbsentPreview,
+  validateWhatsappTemplate,
+} from '../src/core/appModels';
+
+test('WhatsApp absentee template validator and parsers match backend schema', () => {
+  assert.equal(validateWhatsappTemplate(DEFAULT_WHATSAPP_ABSENT_MESSAGE), null);
+  assert.equal(validateWhatsappTemplate('مرحباً {student_name} - {circle_name} ({week_absences}/{month_absences})'), null);
+  assert.notEqual(validateWhatsappTemplate(''), null);
+  assert.notEqual(validateWhatsappTemplate('مرحباً {bad_key}'), null);
+  assert.notEqual(validateWhatsappTemplate('مرحباً {student_name'), null);
+  assert.notEqual(validateWhatsappTemplate('مرحباً student_name}'), null);
+
+  const preview = parseWhatsappAbsentPreview({
+    token: 'signed-tok',
+    expires_in: 1800,
+    date: '2026-12-19',
+    circle: { id: 3, name: 'حلقة أبي' },
+    message: 'نص الرسالة',
+    people: [
+      { id: 10, name: 'أحمد', circle: 'حلقة أبي', circle_id: 3, phones: ['+963900000001'], can_send: true },
+      { id: 11, name: 'سالم', circle: 'حلقة أبي', circle_id: 3, phones: [], can_send: false },
+    ],
+  });
+  assert.equal(preview.token, 'signed-tok');
+  assert.equal(preview.circle?.name, 'حلقة أبي');
+  assert.equal(preview.people.length, 2);
+  assert.equal(preview.people[0].canSend, true);
+  assert.deepEqual(preview.people[0].phones, ['+963900000001']);
+  assert.equal(preview.people[1].canSend, false);
+
+  const confirmed = parseWhatsappAbsentConfirmResult({ queued: 1, note: 'بدأ الإرسال في الخلفية.' });
+  assert.equal(confirmed.queued, 1);
+  assert.equal(confirmed.note, 'بدأ الإرسال في الخلفية.');
+});
+
+

@@ -153,7 +153,7 @@ export const TeacherProfileScreen: React.FC<TeacherProfileScreenProps> = ({
                 <CountChip label="متأخر" value={late} color={STATUS_COLORS[AttStatus.late].main} bg={STATUS_COLORS[AttStatus.late].bg} />
                 <CountChip label="إذن" value={excused} color={STATUS_COLORS[AttStatus.excused].main} bg={STATUS_COLORS[AttStatus.excused].bg} />
                 <CountChip label="غائب" value={absent} color={STATUS_COLORS[AttStatus.absent].main} bg={STATUS_COLORS[AttStatus.absent].bg} />
-                <CountChip label="الإجمالي" value={total} color="#9C8A71" bg="#F1E9DD" />
+                <CountChip label="الإجمالي" value={total} color="var(--color-muted)" bg="var(--color-bg-alt)" />
               </div>
 
               {(circles.length > 0 || courses.length > 0) && (

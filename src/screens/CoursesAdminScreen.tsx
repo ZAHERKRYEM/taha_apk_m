@@ -544,7 +544,7 @@ const CourseDetailView: React.FC<{
                   bg={STATUS_COLORS[s].bg}
                 />
               ))}
-              {unrecorded > 0 && <CountChip label="بلا حالة" value={unrecorded} color="#9C8A71" bg="#F1E9DD" />}
+              {unrecorded > 0 && <CountChip label="بلا حالة" value={unrecorded} color="var(--color-muted)" bg="var(--color-bg-alt)" />}
             </div>
 
             {detail.teachers.length > 0 && (

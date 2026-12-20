@@ -37,7 +37,7 @@ const BarChart: React.FC<{ points: TrendPoint[]; formatLabel: (k: string) => str
               className="w-full rounded-[4px]"
               style={{
                 height: `${Math.max(2, (pct / 100) * 86)}px`,
-                backgroundColor: p.rate == null ? '#F1E9DD' : '#B17F4A',
+                backgroundColor: p.rate == null ? 'var(--color-bg-alt)' : 'var(--color-primary)',
               }}
             />
             <span className="text-[9.5px] text-muted mt-1 truncate max-w-full tabular-nums">

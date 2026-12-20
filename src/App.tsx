@@ -1,5 +1,6 @@
 import React from 'react';
 import { AuthProvider, useAuth } from './core/auth';
+import { ThemeProvider } from './core/theme';
 import { FeedbackProvider } from './components/Feedback';
 import { Spinner } from './components/ui';
 import { LoginScreen } from './screens/LoginScreen';
@@ -20,11 +21,13 @@ const AppRoot: React.FC = () => {
 };
 
 export const App: React.FC = () => (
-  <FeedbackProvider>
-    <AuthProvider>
-      <AppRoot />
-    </AuthProvider>
-  </FeedbackProvider>
+  <ThemeProvider>
+    <FeedbackProvider>
+      <AuthProvider>
+        <AppRoot />
+      </AuthProvider>
+    </FeedbackProvider>
+  </ThemeProvider>
 );
 
 export default App;

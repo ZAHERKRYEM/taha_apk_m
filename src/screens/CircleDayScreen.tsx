@@ -40,31 +40,68 @@ import { WeekStrip } from '../components/WeekStrip';
 
 interface CircleDayScreenProps {
   circle: CircleSummary;
+  circles?: CircleSummary[];
+  initialDate?: string;
+  onSelectCircle?: (next: CircleSummary, allCircles: CircleSummary[]) => void;
   onBack: () => void;
   onOpenStudent: (id: number, name: string) => void;
 }
 
 export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
   circle,
+  circles: propCircles,
+  initialDate,
+  onSelectCircle,
   onBack,
   onOpenStudent,
 }) => {
   const { api, can } = useAuth();
   const { toast, confirm } = useFeedback();
-  const [date, setDate] = useState<Date>(() => today());
+  const [date, setDate] = useState<Date>(() => (initialDate ? parseIsoDate(initialDate) : today()));
   const [sheet, setSheet] = useState<StudentsSheet | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reciting, setReciting] = useState<StudentRow | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [loadedCircles, setLoadedCircles] = useState<CircleSummary[]>(propCircles ?? []);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const genRef = useRef(0);
   const hasSheetRef = useRef(false);
+
+  const allCircles = propCircles && propCircles.length > 0 ? propCircles : loadedCircles;
+  const currentIdx = allCircles.findIndex((c) => c.id === circle.id);
+  const prevCircle = currentIdx > 0 ? allCircles[currentIdx - 1] : null;
+  const nextCircle = currentIdx >= 0 && currentIdx < allCircles.length - 1 ? allCircles[currentIdx + 1] : null;
 
   const canWrite = can('attendance.write');
   const canRecite = can('recitation.write');
   const isToday = sameDay(date, today());
   const dateIso = isoDate(date);
+
+  useEffect(() => {
+    if (!api || (propCircles && propCircles.length > 0)) return;
+    let alive = true;
+    api
+      .circles()
+      .then((list) => {
+        if (alive) setLoadedCircles(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [api, propCircles]);
+
+  const goToCircle = (target: CircleSummary) => {
+    if (!onSelectCircle || target.id === circle.id) return;
+    hasSheetRef.current = false;
+    setSheet(null);
+    setReciting(null);
+    setError(null);
+    setLoading(true);
+    onSelectCircle(target, allCircles);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const load = useCallback(
     async (silent = false) => {
@@ -267,6 +304,53 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
       <div className="max-w-5xl mx-auto px-4 pt-3 pb-10">
         <SlowServerBanner />
 
+        {onSelectCircle && allCircles.length > 1 && (
+          <div className="mb-3 flex items-center gap-1.5 rounded-xl border border-accent-light bg-white p-1.5">
+            <button
+              type="button"
+              disabled={!prevCircle}
+              onClick={() => prevCircle && goToCircle(prevCircle)}
+              title={prevCircle ? `السابقة: ${prevCircle.name}` : 'لا توجد حلقة سابقة'}
+              aria-label="الحلقة السابقة"
+              className="min-h-[38px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-bold text-primary-deep hover:bg-bg-alt disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+            >
+              <ChevronRight className="w-4 h-4" />
+              <span className="hidden sm:inline">السابقة</span>
+            </button>
+
+            <div className="flex-1 min-w-0">
+              <select
+                aria-label="الانتقال إلى حلقة أخرى"
+                value={circle.id}
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  const found = allCircles.find((c) => c.id === id);
+                  if (found) goToCircle(found);
+                }}
+                className="w-full min-h-[38px] rounded-lg border border-accent-light bg-bg px-2.5 text-[13px] font-bold text-primary-deep focus:outline-none focus:border-primary cursor-pointer"
+              >
+                {allCircles.map((c, idx) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({idx + 1}/{allCircles.length})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              disabled={!nextCircle}
+              onClick={() => nextCircle && goToCircle(nextCircle)}
+              title={nextCircle ? `التالية: ${nextCircle.name}` : 'لا توجد حلقة تالية'}
+              aria-label="الحلقة التالية"
+              className="min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1 text-xs font-bold bg-primary text-white hover:bg-primary-dark disabled:bg-bg-alt disabled:text-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+            >
+              <span>التالية</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {!isToday && (
           <div className="mb-3 px-3 py-2 rounded-[10px] bg-warning-bg text-[12.5px] text-ink">
             {canWrite ? 'أنت تعدّل حضور يوم سابق.' : 'أنت تستعرض حضور يوم سابق.'}
@@ -290,7 +374,7 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
                   bg={STATUS_COLORS[s].bg}
                 />
               ))}
-              {unrecorded > 0 && <CountChip label="بلا حالة" value={unrecorded} color="#9C8A71" bg="#F1E9DD" />}
+              {unrecorded > 0 && <CountChip label="بلا حالة" value={unrecorded} color="var(--color-muted)" bg="var(--color-bg-alt)" />}
             </div>
 
             {/* Teacher */}
@@ -329,7 +413,9 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {sheet.students.map((row) => {
-                  const borderColor = row.status ? `${STATUS_COLORS[row.status].main}80` : '#E8D5B7';
+                  const borderColor = row.status
+                    ? `color-mix(in srgb, ${STATUS_COLORS[row.status].main} 50%, transparent)`
+                    : 'var(--color-accent-light)';
                   return (
                     <AppCard key={row.id} style={{ borderColor }}>
                       <div className="flex items-center gap-2 mb-2">
@@ -364,6 +450,31 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
                     </AppCard>
                   );
                 })}
+              </div>
+            )}
+
+            {onSelectCircle && (prevCircle || nextCircle) && (
+              <div className="mt-5 flex items-center gap-2">
+                {prevCircle && (
+                  <button
+                    type="button"
+                    onClick={() => goToCircle(prevCircle)}
+                    className="min-h-[46px] px-4 rounded-xl border border-accent-light bg-white hover:bg-bg-alt text-primary-deep text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  >
+                    <ChevronRight className="w-4.5 h-4.5" />
+                    <span className="truncate max-w-[120px]">{prevCircle.name}</span>
+                  </button>
+                )}
+                {nextCircle && (
+                  <button
+                    type="button"
+                    onClick={() => goToCircle(nextCircle)}
+                    className="min-h-[46px] flex-1 px-4 rounded-xl bg-primary hover:bg-primary-dark text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span className="truncate">الحلقة التالية: {nextCircle.name}</span>
+                    <ChevronLeft className="w-4.5 h-4.5 shrink-0" />
+                  </button>
+                )}
               </div>
             )}
           </>

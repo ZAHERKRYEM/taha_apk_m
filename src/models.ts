@@ -22,10 +22,10 @@ export const ATT_STATUS_LABEL: Record<AttStatus, string> = {
 };
 
 export const STATUS_COLORS: Record<AttStatus, { main: string; bg: string }> = {
-  [AttStatus.present]: { main: '#5A9367', bg: '#E7F0E9' },
-  [AttStatus.late]: { main: '#C9752F', bg: '#FBEBDD' },
-  [AttStatus.excused]: { main: '#D9A441', bg: '#FAF0DC' },
-  [AttStatus.absent]: { main: '#B5544B', bg: '#F6E7E5' },
+  [AttStatus.present]: { main: 'var(--color-success)', bg: 'var(--color-success-bg)' },
+  [AttStatus.late]: { main: 'var(--color-late)', bg: 'var(--color-late-bg)' },
+  [AttStatus.excused]: { main: 'var(--color-warning)', bg: 'var(--color-warning-bg)' },
+  [AttStatus.absent]: { main: 'var(--color-error)', bg: 'var(--color-error-bg)' },
 };
 
 export function statusFromValue(v: string | null | undefined): AttStatus | null {

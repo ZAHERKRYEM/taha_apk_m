@@ -10,6 +10,27 @@
     <meta name="theme-color" content="#FAF7F2" />
     <link rel="icon" type="image/png" href="/assets/icon/icon.png" />
     <link rel="apple-touch-icon" href="/assets/icon/icon.png" />
+    <script>
+      (function () {
+        try {
+          var p = localStorage.getItem('taha-palette');
+          if (p !== 'brown' && p !== 'navy' && p !== 'green' && p !== 'purple') p = 'brown';
+          var m = localStorage.getItem('taha-theme');
+          if (m !== 'light' && m !== 'dark') m = 'light';
+          var r = document.documentElement;
+          r.setAttribute('data-palette', p);
+          r.setAttribute('data-theme', m);
+          var map = {
+            brown: { light: '#FAF7F2', dark: '#1E1916' },
+            navy: { light: '#F3EADB', dark: '#151B24' },
+            green: { light: '#F1F5ED', dark: '#151E19' },
+            purple: { light: '#F7F1F8', dark: '#1D1822' },
+          };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', map[p][m]);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

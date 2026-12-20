@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../core/auth';
 import { useFeedback } from '../components/Feedback';
 import { AppCard, SectionTitle } from '../components/ui';
+import { ThemeSettingsPanel } from '../components/ThemeControls';
 
 export type MoreDestination =
   | 'circles'
@@ -103,6 +104,11 @@ export const MoreScreen: React.FC<MoreScreenProps> = ({ onNavigate }) => {
         {(can('developer.tools') || can('backup.send')) &&
           tile(<Wrench className="w-5 h-5" />, 'أدوات المطوّر', () => onNavigate('developer'))}
       </div>
+
+      <SectionTitle text="المظهر" />
+      <AppCard>
+        <ThemeSettingsPanel />
+      </AppCard>
 
       <SectionTitle text="الحساب" />
       <div className="space-y-2">

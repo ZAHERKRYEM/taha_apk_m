@@ -48,7 +48,7 @@ const Bars: React.FC<{ points: RatePoint[] }> = ({ points }) => (
                 className="w-full rounded-[4px]"
                 style={{
                   height: `${Math.max(2, (pct / 100) * 82)}px`,
-                  backgroundColor: p.rate == null ? '#F1E9DD' : rateColor(p.rate),
+                  backgroundColor: p.rate == null ? 'var(--color-bg-alt)' : rateColor(p.rate),
                 }}
               />
               <span className="text-[9.5px] text-muted mt-1 truncate max-w-full tabular-nums">{p.label}</span>
@@ -179,10 +179,10 @@ export const GeneralStatsScreen: React.FC<GeneralStatsScreenProps> = ({ onOpenSt
           </div>
           <div className="text-sm text-muted">نسبة الحضور</div>
           <div className="flex flex-wrap justify-center gap-2 pt-1">
-            <CountChip label="حاضر" value={p.present} color="#5A9367" bg="#E7F0E9" />
-            <CountChip label="متأخر" value={p.late} color="#D9A441" bg="#FAF0DC" />
-            <CountChip label="إذن" value={p.excused} color="#8C5F33" bg="#E8D5B7" />
-            <CountChip label="غائب" value={p.absent} color="#B5544B" bg="#F6E7E5" />
+            <CountChip label="حاضر" value={p.present} color="var(--color-success)" bg="var(--color-success-bg)" />
+            <CountChip label="متأخر" value={p.late} color="var(--color-warning)" bg="var(--color-warning-bg)" />
+            <CountChip label="إذن" value={p.excused} color="var(--color-primary-dark)" bg="var(--color-accent-light)" />
+            <CountChip label="غائب" value={p.absent} color="var(--color-error)" bg="var(--color-error-bg)" />
           </div>
           <div className="text-[12.5px] text-muted tabular-nums">
             {p.sessionDays} يوم دوام • {p.total} تسجيل
@@ -263,9 +263,9 @@ export const GeneralStatsScreen: React.FC<GeneralStatsScreenProps> = ({ onOpenSt
       <SectionTitle text="السبر" />
       <AppCard className="text-center space-y-2 py-4 mb-2.5">
         <div className="flex flex-wrap justify-center gap-2">
-          <CountChip label="عمليات السبر" value={b.count} color="#8C5F33" bg="#E8D5B7" />
-          <CountChip label="سُبر" value={b.done} color="#5A9367" bg="#E7F0E9" />
-          <CountChip label="من" value={b.students} color="#9C8A71" bg="#F1E9DD" />
+          <CountChip label="عمليات السبر" value={b.count} color="var(--color-primary-dark)" bg="var(--color-accent-light)" />
+          <CountChip label="سُبر" value={b.done} color="var(--color-success)" bg="var(--color-success-bg)" />
+          <CountChip label="من" value={b.students} color="var(--color-muted)" bg="var(--color-bg-alt)" />
         </div>
         <div className="text-[12.5px] text-muted tabular-nums">
           {b.pct}٪ من الطلاب سُبروا • المتوسط {b.avg} للطالب

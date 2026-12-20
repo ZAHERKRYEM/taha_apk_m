@@ -21,8 +21,8 @@ export const StatusPills: React.FC<{
           } ${selected ? 'font-bold text-white' : 'font-medium hover:brightness-95'}`}
           style={{
             backgroundColor: selected ? c.main : c.bg,
-            borderColor: selected ? c.main : `${c.main}38`,
-            color: selected ? '#ffffff' : c.main,
+            borderColor: selected ? c.main : `color-mix(in srgb, ${c.main} 28%, transparent)`,
+            color: selected ? 'var(--app-status-on)' : c.main,
           }}
         >
           {ATT_STATUS_LABEL[s]}

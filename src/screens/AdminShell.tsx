@@ -4,6 +4,7 @@ import { CircleSummary, StudentItem } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { useFeedback } from '../components/Feedback';
 import { OfflineCacheBanner, SlowServerBanner } from '../components/ui';
+import { ThemeModeButton } from '../components/ThemeControls';
 import { HomeScreen } from './HomeScreen';
 import { CircleDayScreen } from './CircleDayScreen';
 import { StudentsScreen } from './StudentsScreen';
@@ -32,7 +33,7 @@ interface TabDef {
 }
 
 type Route =
-  | { type: 'circleDay'; circle: CircleSummary }
+  | { type: 'circleDay'; circle: CircleSummary; circles: CircleSummary[]; initialDate?: string }
   | { type: 'studentProfile'; studentId: number; studentName: string }
   | { type: 'studentForm'; student: StudentItem | null; circles: CircleSummary[]; fromProfile: boolean }
   | { type: 'more'; dest: MoreDestination };
@@ -128,11 +129,22 @@ export const AdminShell: React.FC = () => {
   );
 
   const openCircle = useCallback(
-    (circle: CircleSummary) => {
-      pushRoute({ type: 'circleDay', circle });
+    (circle: CircleSummary, circles: CircleSummary[], initialDate?: string) => {
+      pushRoute({ type: 'circleDay', circle, circles, initialDate });
     },
     [pushRoute],
   );
+
+  const switchCircle = useCallback((next: CircleSummary, circles: CircleSummary[]) => {
+    setStack((prev) => {
+      if (prev.length === 0) return [{ type: 'circleDay', circle: next, circles }];
+      const copy = prev.slice();
+      const prevRoute = copy[copy.length - 1];
+      const keepDate = prevRoute.type === 'circleDay' ? prevRoute.initialDate : undefined;
+      copy[copy.length - 1] = { type: 'circleDay', circle: next, circles, initialDate: keepDate };
+      return copy;
+    });
+  }, []);
 
   const openMoreDest = useCallback(
     (dest: MoreDestination) => {
@@ -154,6 +166,9 @@ export const AdminShell: React.FC = () => {
         return (
           <CircleDayScreen
             circle={route.circle}
+            circles={route.circles}
+            initialDate={route.initialDate}
+            onSelectCircle={switchCircle}
             onBack={popRoute}
             onOpenStudent={openStudent}
           />
@@ -220,7 +235,7 @@ export const AdminShell: React.FC = () => {
   const renderTabContent = () => {
     switch (activeTab) {
       case 'home':
-        return <HomeScreen onOpenCircle={openCircle} />;
+        return <HomeScreen onOpenCircle={openCircle} onNavigateTab={selectTab} />;
       case 'students':
         return (
           <StudentsScreen
@@ -304,9 +319,12 @@ export const AdminShell: React.FC = () => {
                 />
                 <h1 className="text-[19px] font-bold text-primary-deep truncate">{TAB_TITLES[activeTab]}</h1>
               </div>
-              {activeTab === 'home' && user?.name && (
-                <span className="text-xs font-medium text-muted truncate max-w-[45%]">{user.name}</span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {activeTab === 'home' && user?.name && (
+                  <span className="hidden sm:inline text-xs font-medium text-muted truncate max-w-[160px]">{user.name}</span>
+                )}
+                <ThemeModeButton />
+              </div>
             </header>
 
             <main className="flex-1 min-w-0 pb-20 md:pb-8">{renderTabContent()}</main>

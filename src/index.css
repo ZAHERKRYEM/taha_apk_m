@@ -49,16 +49,177 @@
 :root {
   color-scheme: light;
   font-family: 'Dubai', system-ui, -apple-system, sans-serif;
-  background-color: #FAF7F2;
-  color: #4A3420;
+  background-color: var(--color-bg);
+  color: var(--color-ink);
+  --app-surface: #FFFFFF;
+  --app-navy: #56371F;
+  --app-forest: #704A2C;
+  --app-status-on: #FFFFFF;
+  --app-shadow: 0 10px 30px -12px rgba(74, 52, 32, 0.25);
+  --app-dot: rgba(177, 127, 74, 0.05);
+}
+
+/* ── لوحات الألوان النهارية (مطابقة للموقع الأساس Yamen2sh/taha_) ── */
+html[data-palette="brown"] {
+  --color-bg: #FAF7F2;
+  --color-bg-alt: #F1E9DD;
+  --color-primary: #A57240;
+  --color-primary-dark: #79502E;
+  --color-primary-deep: #5B3B22;
+  --color-ink: #423225;
+  --color-accent-light: #E8D5B7;
+  --color-muted: #796A59;
+  --app-navy: #56371F;
+  --app-forest: #704A2C;
+}
+
+html[data-palette="navy"] {
+  --color-bg: #F3EADB;
+  --color-bg-alt: #EBDFCA;
+  --color-primary: #B17F4A;
+  --color-primary-dark: #8C5F33;
+  --color-primary-deep: #1B2A47;
+  --color-ink: #243044;
+  --color-accent-light: #DDD0B9;
+  --color-muted: #6C7077;
+  --app-navy: #1B2A47;
+  --app-forest: #1F4D3A;
+}
+
+html[data-palette="green"] {
+  --color-bg: #F1F5ED;
+  --color-bg-alt: #E2EADC;
+  --color-primary: #56805B;
+  --color-primary-dark: #315B3B;
+  --color-primary-deep: #20462E;
+  --color-ink: #20362A;
+  --color-accent-light: #CBDCC8;
+  --color-muted: #5C7262;
+  --app-navy: #153E30;
+  --app-forest: #21523C;
+}
+
+html[data-palette="purple"] {
+  --color-bg: #F7F1F8;
+  --color-bg-alt: #EEE3F0;
+  --color-primary: #8D659B;
+  --color-primary-dark: #694776;
+  --color-primary-deep: #51385C;
+  --color-ink: #392B3E;
+  --color-accent-light: #DECEE3;
+  --color-muted: #75657B;
+  --app-navy: #402A52;
+  --app-forest: #603E70;
+}
+
+/* ── الوضع الليلي الأساسي ── */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --app-surface: #242927;
+  --app-status-on: #151C17;
+  --app-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.55);
+  --app-dot: rgba(255, 255, 255, 0.035);
+
+  --color-success: #8ECAA0;
+  --color-success-bg: #20392B;
+  --color-warning: #E8BB6A;
+  --color-warning-bg: #403521;
+  --color-error: #EEA29A;
+  --color-error-bg: #432C2B;
+  --color-late: #E8A56E;
+  --color-late-bg: #3D2F25;
+}
+
+html[data-theme="dark"][data-palette="brown"] {
+  --color-bg: #1E1916;
+  --color-bg-alt: #302923;
+  --app-surface: #2A2420;
+  --color-ink: #F0E8DD;
+  --color-muted: #C1AE9E;
+  --color-accent-light: #54483E;
+  --color-primary: #D3A477;
+  --color-primary-dark: #DDB58E;
+  --color-primary-deep: #F0D6B8;
+  --app-navy: #34251D;
+  --app-forest: #65462E;
+}
+
+html[data-theme="dark"][data-palette="navy"] {
+  --color-bg: #151B24;
+  --color-bg-alt: #252E3A;
+  --app-surface: #202A35;
+  --color-ink: #E9EDF4;
+  --color-muted: #B3BFCC;
+  --color-accent-light: #425064;
+  --color-primary: #9AB5D7;
+  --color-primary-dark: #ABC6E7;
+  --color-primary-deep: #D0E2F7;
+  --app-navy: #111D33;
+  --app-forest: #263D5E;
+}
+
+html[data-theme="dark"][data-palette="green"] {
+  --color-bg: #151E19;
+  --color-bg-alt: #26352B;
+  --app-surface: #202D25;
+  --color-ink: #E3EEE4;
+  --color-muted: #B0C4B2;
+  --color-accent-light: #40584A;
+  --color-primary: #91BD96;
+  --color-primary-dark: #AFD0B1;
+  --color-primary-deep: #D0EAD1;
+  --app-navy: #102A21;
+  --app-forest: #24503B;
+}
+
+html[data-theme="dark"][data-palette="purple"] {
+  --color-bg: #1D1822;
+  --color-bg-alt: #302735;
+  --app-surface: #29212E;
+  --color-ink: #F0E7F1;
+  --color-muted: #C7B4CA;
+  --color-accent-light: #55445C;
+  --color-primary: #C3A1D0;
+  --color-primary-dark: #D2B8DD;
+  --color-primary-deep: #EAD7F1;
+  --app-navy: #291D34;
+  --app-forest: #543960;
+}
+
+/* تحويل الأسطح البيضاء في الوضع الليلي دون التأثير على النصوص البيضاء */
+html[data-theme="dark"] .bg-white {
+  background-color: var(--app-surface);
+}
+html[data-theme="dark"] .bg-white\/70,
+html[data-theme="dark"] .hover\:bg-white\/70:hover {
+  background-color: color-mix(in srgb, var(--app-surface) 70%, transparent);
+}
+html[data-theme="dark"] .bg-white\/80 {
+  background-color: color-mix(in srgb, var(--app-surface) 80%, transparent);
+}
+html[data-theme="dark"] .bg-white\/95 {
+  background-color: color-mix(in srgb, var(--app-surface) 95%, transparent);
+}
+html[data-theme="dark"] .hover\:bg-white:hover {
+  background-color: var(--color-bg-alt);
+}
+html[data-theme="dark"] :is(input, select, textarea) {
+  color-scheme: dark;
+}
+html[data-theme="dark"] .bg-primary.text-white,
+html[data-theme="dark"] button.bg-primary,
+html[data-theme="dark"] .bg-success.text-white,
+html[data-theme="dark"] button.bg-success,
+html[data-theme="dark"] .bg-primary-deep.text-white {
+  color: #151C17;
 }
 
 html,
 body,
 #root {
   min-height: 100%;
-  background-color: #FAF7F2;
-  color: #4A3420;
+  background-color: var(--color-bg);
+  color: var(--color-ink);
   direction: rtl;
 }
 
@@ -67,12 +228,12 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   /* Subtle arch-pattern inspired background matching the site */
-  background-image: radial-gradient(rgba(177, 127, 74, 0.05) 1px, transparent 1px);
+  background-image: radial-gradient(var(--app-dot) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
 .card-shadow {
-  box-shadow: 0 10px 30px -12px rgba(74, 52, 32, 0.25);
+  box-shadow: var(--app-shadow);
 }
 
 .tabular-nums {

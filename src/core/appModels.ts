@@ -277,3 +277,114 @@ export function parseStudentProfile(j: JsonMap): StudentProfile {
     courses: asArr(j.courses).map((c) => asStr(c.name)),
   };
 }
+
+// ── رسائل الغياب عبر واتساب ──
+
+export const DEFAULT_WHATSAPP_ABSENT_MESSAGE =
+  '🍀 السلام عليكم ورحمة الله وبركاته\n' +
+  '      حياكم الله\n' +
+  '🔴 لأخذ العلم قد تغيب ابنكم {student_name} عن المسجد اليوم {date}.\n' +
+  '👈🏻 يرجى منكم تبرير الغياب في المرات\n' +
+  '      القادمة قبل الغياب\n' +
+  '      ولكم جزيل الشكر🌷\n\n' +
+  'إدارة المسجد';
+
+export const WHATSAPP_MESSAGE_PLACEHOLDERS = [
+  { token: '{student_name}', label: 'اسم الطالب' },
+  { token: '{circle_name}', label: 'اسم الحلقة' },
+  { token: '{date}', label: 'التاريخ' },
+  { token: '{week_absences}', label: 'غياب الأسبوع' },
+  { token: '{month_absences}', label: 'غياب الشهر' },
+] as const;
+
+const ALLOWED_PLACEHOLDER_KEYS = new Set([
+  'student_name',
+  'circle_name',
+  'date',
+  'week_absences',
+  'month_absences',
+]);
+
+/** يطابق تحقق WhatsAppAbsentForm.clean_message في الخادم لمنع الأقواس غير الصحيحة */
+export function validateWhatsappTemplate(text: string): string | null {
+  if (!text.trim()) return 'أدخل نص الرسالة أولاً.';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '{') {
+      if (text[i + 1] === '{') {
+        i += 2;
+        continue;
+      }
+      const end = text.indexOf('}', i + 1);
+      if (end === -1) {
+        return 'نص الرسالة يحوي قوساً مفتوحاً { غير مغلق.';
+      }
+      const key = text.slice(i + 1, end);
+      if (!ALLOWED_PLACEHOLDER_KEYS.has(key)) {
+        return `المتغيّر {${key}} غير مسموح. المتغيّرات المسموحة: {student_name} {circle_name} {date} {week_absences} {month_absences}`;
+      }
+      i = end + 1;
+      continue;
+    }
+    if (ch === '}') {
+      if (text[i + 1] === '}') {
+        i += 2;
+        continue;
+      }
+      return 'نص الرسالة يحوي قوساً مغلقاً } غير مطابق.';
+    }
+    i++;
+  }
+  return null;
+}
+
+export interface WhatsappAbsentPerson {
+  id: number;
+  name: string;
+  circle: string;
+  circleId: number;
+  phones: string[];
+  canSend: boolean;
+}
+
+export interface WhatsappAbsentPreview {
+  token: string;
+  expiresIn: number;
+  date: string;
+  circle: { id: number; name: string } | null;
+  message: string;
+  people: WhatsappAbsentPerson[];
+}
+
+export interface WhatsappAbsentConfirmResult {
+  queued: number;
+  note: string;
+}
+
+export function parseWhatsappAbsentPreview(j: JsonMap): WhatsappAbsentPreview {
+  const c = j.circle as JsonMap | null | undefined;
+  return {
+    token: asStr(j.token),
+    expiresIn: asInt(j.expires_in, 1800),
+    date: asStr(j.date),
+    circle: c ? { id: asInt(c.id), name: asStr(c.name) } : null,
+    message: asStr(j.message),
+    people: asArr(j.people).map((p) => ({
+      id: asInt(p.id),
+      name: asStr(p.name),
+      circle: asStr(p.circle),
+      circleId: asInt(p.circle_id),
+      phones: Array.isArray(p.phones) ? p.phones.map((x) => String(x)).filter(Boolean) : [],
+      canSend: p.can_send === true,
+    })),
+  };
+}
+
+export function parseWhatsappAbsentConfirmResult(j: JsonMap): WhatsappAbsentConfirmResult {
+  return {
+    queued: asInt(j.queued),
+    note: asStr(j.note) || 'بدأ الإرسال في الخلفية؛ سيصل تقرير النتيجة إلى تلغرام.',
+  };
+}
+
