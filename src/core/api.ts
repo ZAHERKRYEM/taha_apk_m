@@ -835,7 +835,8 @@ export class AdminApi {
   }
 
   async saveWhatsappGeneral(inviteUrl: string): Promise<JsonMap> {
-    return this.post('whatsapp/groups/general/', { url: inviteUrl.trim(), invite: inviteUrl.trim(), whatsapp_group_invite: inviteUrl.trim() });
+    const clean = inviteUrl.trim();
+    return this.post('whatsapp/groups/general/', { general_invite: clean });
   }
 
   async checkWhatsappGroups(payload: JsonMap = {}): Promise<JsonMap> {

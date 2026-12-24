@@ -170,14 +170,28 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
             ? { circle_id: targetCircleId, scope: 'circle' }
             : { scope: 'all' };
       const body = await api.checkWhatsappGroups(payload);
+      const results = Array.isArray(body.results) ? (body.results as JsonMap[]) : [];
       const msg =
-        typeof body.msg === 'string'
-          ? body.msg
-          : typeof body.message === 'string'
-            ? body.message
-            : 'تم فحص المجموعات بنجاح.';
+        results.length > 0
+          ? results
+              .map((r) => {
+                const label = String(r.group ?? 'مجموعة');
+                if (r.ok === true) {
+                  const count = typeof r.members_known === 'number' ? r.members_known : null;
+                  const complete = r.complete === true;
+                  const suffix = count != null ? ` (${count} عضو${complete ? '' : ' — بعض الأعضاء مخفيون'})` : complete ? '' : ' (فحص غير مكتمل)';
+                  return `${complete ? '✅' : '⚠️'} ${label}${suffix}`;
+                }
+                return `❌ ${label}: ${String(r.error ?? 'تعذّر الفحص.')}`;
+              })
+              .join('\n')
+          : typeof body.msg === 'string'
+            ? body.msg
+            : typeof body.message === 'string'
+              ? body.message
+              : 'تم فحص المجموعات بنجاح.';
       setWaCheckResult(msg);
-      toast(msg);
+      toast(results.length > 0 ? `اكتمل فحص ${results.length} مجموعة.` : msg);
       await loadWhatsapp();
     } catch (e) {
       const msg = errText(e);
@@ -235,36 +249,67 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const waNumber = (raw: string) => raw.replace(/[^0-9]/g, '');
   const telNumber = (raw: string) => raw.replace(/[^\d+]/g, '');
 
-  const filteredWaStatus = waStatus.filter((row) => {
-    const inCircle = row.in_circle ?? row.circle_member ?? row.circle_ok;
-    const inGeneral = row.in_general ?? row.general_member ?? row.general_ok;
-    if (waMissingOnly && inCircle === true && inGeneral === true) return false;
+  const extractMembership = (raw: unknown): 'joined' | 'missing' | 'no_phone' | 'unknown' => {
+    if (raw === 'joined' || raw === true) return 'joined';
+    if (raw === 'missing' || raw === false) return 'missing';
+    if (raw === 'no_phone') return 'no_phone';
+    if (raw && typeof raw === 'object') {
+      const s = (raw as JsonMap).status;
+      if (s === 'joined' || s === true) return 'joined';
+      if (s === 'missing' || s === false) return 'missing';
+      if (s === 'no_phone') return 'no_phone';
+    }
+    return 'unknown';
+  };
+
+  const parseStatusRow = (row: JsonMap, idx: number) => {
+    const studentObj = row.student && typeof row.student === 'object' ? (row.student as JsonMap) : null;
+    return {
+      key: Number(studentObj?.id ?? row.id ?? row.student_id ?? idx),
+      name: String(studentObj?.name ?? row.name ?? row.student_name ?? '—'),
+      circle: String(studentObj?.circle ?? studentObj?.circle_name ?? row.circle_name ?? (typeof row.circle === 'string' ? row.circle : '')),
+      inCircle: extractMembership(row.circle_group ?? row.circle_status ?? row.in_circle ?? row.circle_member ?? row.circle_ok),
+      inGeneral: extractMembership(row.general ?? row.in_general ?? row.general_member ?? row.general_ok),
+    };
+  };
+
+  const parsedWaStatus = waStatus.map(parseStatusRow);
+
+  const filteredWaStatus = parsedWaStatus.filter((row) => {
+    if (waMissingOnly && row.inCircle !== 'missing' && row.inGeneral !== 'missing') return false;
     const needle = waSearch.trim();
     if (!needle) return true;
-    const hay = `${String(row.name ?? '')} ${String(row.circle_name ?? row.circle ?? '')}`;
+    const hay = `${row.name} ${row.circle}`;
     return hay.includes(needle);
   });
 
-  const memberBadge = (val: unknown, label: string) => {
-    if (val === true) {
+  const memberBadge = (val: 'joined' | 'missing' | 'no_phone' | 'unknown', label: string) => {
+    if (val === 'joined') {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-bg text-success text-[11px] font-bold">
           <CheckCircle2 className="w-3 h-3" />
-          <span>{label}</span>
+          <span>{label}: منضم</span>
         </span>
       );
     }
-    if (val === false) {
+    if (val === 'missing') {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-error-bg text-error text-[11px] font-bold">
           <XCircle className="w-3 h-3" />
-          <span>{label}</span>
+          <span>{label}: غير منضم</span>
+        </span>
+      );
+    }
+    if (val === 'no_phone') {
+      return (
+        <span className="px-2 py-0.5 rounded-full bg-warning-bg text-warning text-[11px] font-bold">
+          {label}: بلا رقم
         </span>
       );
     }
     return (
       <span className="px-2 py-0.5 rounded-full bg-bg-alt text-muted text-[11px]">
-        {label}: —
+        {label}: غير معروف
       </span>
     );
   };
@@ -559,7 +604,7 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                     type="checkbox"
                     checked={waMissingOnly}
                     onChange={(e) => setWaMissingOnly(e.target.checked)}
-                    className="w-4 h-4 accent-[#B17F4A]"
+                    className="w-4 h-4 accent-primary"
                   />
                   <span>غير المنضمّين فقط</span>
                 </label>
@@ -570,26 +615,20 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               <EmptyState message="لا توجد نتائج فحص بعد." icon={<MessageCircle className="w-10 h-10" />} />
             ) : (
               <div className="space-y-2">
-                {filteredWaStatus.map((row, idx) => {
-                  const name = String(row.name ?? row.student_name ?? '—');
-                  const circle = String(row.circle_name ?? row.circle ?? '');
-                  const inCircle = row.in_circle ?? row.circle_member ?? row.circle_ok;
-                  const inGeneral = row.in_general ?? row.general_member ?? row.general_ok;
-                  return (
-                    <AppCard key={Number(row.id ?? row.student_id ?? idx)} className="py-2.5 px-3.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-ink truncate">{name}</div>
-                          {circle && <div className="text-xs text-muted truncate">{circle}</div>}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5 shrink-0">
-                          {memberBadge(inCircle, 'الحلقة')}
-                          {memberBadge(inGeneral, 'العامة')}
-                        </div>
+                {filteredWaStatus.map((row) => (
+                  <AppCard key={row.key} className="py-2.5 px-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-ink truncate">{row.name}</div>
+                        {row.circle && <div className="text-xs text-muted truncate">{row.circle}</div>}
                       </div>
-                    </AppCard>
-                  );
-                })}
+                      <div className="flex flex-wrap gap-1.5 shrink-0">
+                        {memberBadge(row.inCircle, 'الحلقة')}
+                        {memberBadge(row.inGeneral, 'العامة')}
+                      </div>
+                    </div>
+                  </AppCard>
+                ))}
               </div>
             )}
           </div>

@@ -471,19 +471,23 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => goToCircle(prevCircle)}
-                    className="min-h-[46px] px-4 rounded-xl border border-accent-light bg-white hover:bg-bg-alt text-primary-deep text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                    title={prevCircle.name}
+                    aria-label={`الحلقة السابقة: ${prevCircle.name}`}
+                    className="min-h-[46px] flex-1 min-w-0 px-4 rounded-xl border border-accent-light bg-white hover:bg-bg-alt text-primary-deep text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <ChevronRight className="w-4.5 h-4.5" />
-                    <span className="truncate max-w-[120px]">{prevCircle.name}</span>
+                    <ChevronRight className="w-4.5 h-4.5 shrink-0" />
+                    <span>الحلقة السابقة</span>
                   </button>
                 )}
                 {nextCircle && (
                   <button
                     type="button"
                     onClick={() => goToCircle(nextCircle)}
-                    className="min-h-[46px] flex-1 px-4 rounded-xl bg-primary hover:bg-primary-dark text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    title={nextCircle.name}
+                    aria-label={`الحلقة التالية: ${nextCircle.name}`}
+                    className="min-h-[46px] flex-1 min-w-0 px-4 rounded-xl bg-primary hover:bg-primary-dark text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <span className="truncate">الحلقة التالية: {nextCircle.name}</span>
+                    <span>الحلقة التالية</span>
                     <ChevronLeft className="w-4.5 h-4.5 shrink-0" />
                   </button>
                 )}
