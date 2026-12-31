@@ -101,6 +101,9 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string طه" "$PLIST"
           /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST" || \
             /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+          MIC_DESC="يحتاج التطبيق إلى الميكروفون لتحويل الأسئلة الصوتية إلى نص داخل المساعد الإحصائي."
+          /usr/libexec/PlistBuddy -c "Set :NSMicrophoneUsageDescription $MIC_DESC" "$PLIST" || \
+            /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string $MIC_DESC" "$PLIST"
 
           ICON_SRC="public/assets/icon/icon.png"
           ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"

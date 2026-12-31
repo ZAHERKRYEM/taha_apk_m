@@ -3,10 +3,12 @@ import { Code2, Download, Mic, Play, Plus, SlidersHorizontal, Sparkles, Square, 
 import { useAuth } from '../core/auth';
 import {
   TinyAsrStatus,
+  describeMicrophoneError,
   isTinyAsrLoaded,
   isTinyAsrPreviouslyDownloaded,
   isVoiceRecordingSupported,
   loadTinyAsr,
+  pickSupportedAudioMimeType,
   transcribeArabicBlob,
 } from '../core/tinyAsr';
 import { errText } from '../core/util';
@@ -152,7 +154,8 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
-      const mr = new MediaRecorder(stream);
+      const mimeType = pickSupportedAudioMimeType();
+      const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       recorderRef.current = mr;
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
@@ -160,7 +163,8 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
       mr.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
-        const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const resolvedType = mr.mimeType || mimeType || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: resolvedType });
         if (blob.size === 0) return;
         setAsrStatus('transcribing');
         try {
@@ -178,8 +182,10 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
       };
       mr.start();
       setRecording(true);
-    } catch {
-      setAsrError('تعذّر الوصول إلى الميكروفون — تأكد من منح الصلاحية.');
+    } catch (e) {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      setAsrError(describeMicrophoneError(e));
       setRecording(false);
     }
   };

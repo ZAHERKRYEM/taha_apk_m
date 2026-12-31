@@ -34,6 +34,45 @@ export function isVoiceRecordingSupported(): boolean {
   );
 }
 
+export function pickSupportedAudioMimeType(): string | undefined {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return undefined;
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  return candidates.find((mime) => {
+    try {
+      return MediaRecorder.isTypeSupported(mime);
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function describeMicrophoneError(e: unknown): string {
+  const name = e && typeof e === 'object' && 'name' in e ? String((e as { name?: unknown }).name) : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'تم رفض صلاحية الميكروفون — فعّلها من إعدادات التطبيق في الهاتف ثم أعد المحاولة.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'لم يُعثر على ميكروفون متاح على هذا الجهاز.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'الميكروفون مستخدم من تطبيق آخر — أغلقه وحاول مجدداً.';
+  }
+  if (name === 'NotSupportedError' || name === 'SecurityError') {
+    return 'جهازك لا يدعم تسجيل الصوت داخل التطبيق حالياً.';
+  }
+  const msg = e instanceof Error ? e.message.trim() : '';
+  return msg
+    ? `تعذّر الوصول إلى الميكروفون: ${msg}`
+    : 'تعذّر الوصول إلى الميكروفون — تأكد من منح الصلاحية.';
+}
+
 export interface TinyAsrProgress {
   progress: number; // 0..100
   file?: string;

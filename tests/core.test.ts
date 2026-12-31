@@ -464,3 +464,22 @@ test('teacher scoping, export restrictions, phone relations, naqarat/raddat, and
   assert.match(txt, /نقرات: 2/);
   assert.match(txt, /جزء عم ممتاز/);
 });
+
+import { describeMicrophoneError, pickSupportedAudioMimeType } from '../src/core/tinyAsr';
+
+test('tinyAsr microphone error messages and MIME fallback', () => {
+  const denied = new Error('denied');
+  denied.name = 'NotAllowedError';
+  assert.match(describeMicrophoneError(denied), /رفض صلاحية الميكروفون/);
+
+  const missing = new Error('missing');
+  missing.name = 'NotFoundError';
+  assert.match(describeMicrophoneError(missing), /ميكروفون متاح/);
+
+  const busy = new Error('busy');
+  busy.name = 'NotReadableError';
+  assert.match(describeMicrophoneError(busy), /تطبيق آخر/);
+
+  assert.equal(pickSupportedAudioMimeType(), undefined);
+});
+
