@@ -299,5 +299,86 @@ public class MainActivity extends BridgeActivity {
                 return jsonResult(false, "error", "تعذّر فتح نافذة المشاركة.");
             }
         }
+
+        @JavascriptInterface
+        public String sharePngToPhone(String base64Data, String filename, String phone, String text) {
+            final String safeName = sanitizePngName(filename);
+            String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+            if (digits.startsWith("00")) {
+                digits = digits.substring(2);
+            }
+            if (digits.isEmpty()) {
+                return jsonResult(false, "error", "رقم هاتف ولي الأمر غير صالح.");
+            }
+
+            final byte[] bytes;
+            try {
+                bytes = decodeBase64Png(base64Data);
+            } catch (Exception e) {
+                return jsonResult(false, "error", "تعذّرت قراءة بيانات الصورة.");
+            }
+
+            try {
+                final File dir = new File(getCacheDir(), "reports");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    return jsonResult(false, "error", "تعذّر تجهيز ملف المشاركة.");
+                }
+                final File outFile = new File(dir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                final Uri contentUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        outFile
+                );
+
+                final String jid = digits + "@s.whatsapp.net";
+                final Intent waIntent = new Intent(Intent.ACTION_SEND);
+                waIntent.setType("image/png");
+                waIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                if (text != null && !text.isEmpty()) {
+                    waIntent.putExtra(Intent.EXTRA_TEXT, text);
+                }
+                waIntent.putExtra("jid", jid);
+                waIntent.setClipData(ClipData.newRawUri(safeName, contentUri));
+                waIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                String targetPkg = null;
+                waIntent.setPackage("com.whatsapp");
+                if (waIntent.resolveActivity(getPackageManager()) != null) {
+                    targetPkg = "com.whatsapp";
+                } else {
+                    waIntent.setPackage("com.whatsapp.w4b");
+                    if (waIntent.resolveActivity(getPackageManager()) != null) {
+                        targetPkg = "com.whatsapp.w4b";
+                    }
+                }
+
+                final Intent launchIntent;
+                if (targetPkg != null) {
+                    waIntent.setPackage(targetPkg);
+                    launchIntent = waIntent;
+                } else {
+                    waIntent.setPackage(null);
+                    waIntent.removeExtra("jid");
+                    final Intent chooser = Intent.createChooser(waIntent, "مشاركة التقرير مع ولي الأمر");
+                    chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    launchIntent = chooser;
+                }
+
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(launchIntent);
+                    } catch (Exception ignored) {
+                    }
+                });
+                return jsonResult(true, "mode", targetPkg != null ? "whatsapp" : "chooser");
+            } catch (Exception e) {
+                return jsonResult(false, "error", "تعذّر فتح واتساب لإرسال التقرير.");
+            }
+        }
     }
 }

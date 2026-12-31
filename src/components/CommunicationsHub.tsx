@@ -1,10 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, FileText, Info, MessageCircle, Search, Users } from 'lucide-react';
+import { Calendar, CheckCircle2, FileText, Info, MessageCircle, Search, Send, Users } from 'lucide-react';
 import type { AdminApi } from '../core/api';
 import { CircleSummary, StudentItem } from '../core/appModels';
-import { isoDate, today } from '../core/util';
-import { AppCard, EmptyState, SectionTitle, inputClass } from './ui';
+import {
+  REPORT_PERIOD_LABELS,
+  ReportPeriod,
+  computeReportRange,
+  fetchPeriodReport,
+  formatDailyReportText,
+  renderDailyReportPng,
+} from '../core/dailyReport';
+import { sharePngToParentWhatsapp } from '../core/nativeFiles';
+import { errText, isoDate, today } from '../core/util';
+import { useFeedback } from './Feedback';
+import { AppCard, EmptyState, SectionTitle, Spinner, inputClass } from './ui';
 import { DailyReportModal } from './DailyReportModal';
+import { BatchReportsModal } from './BatchReportsModal';
 import { WhatsappAbsentModal } from './WhatsappAbsentModal';
 
 interface CommunicationsHubProps {
@@ -28,7 +39,9 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
   canSendAbsent,
   onSentAbsent,
 }) => {
+  const { toast } = useFeedback();
   const [date, setDate] = useState(() => isoDate(today()));
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('daily');
   const [circleFilter, setCircleFilter] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [mode, setMode] = useState<'absentees' | 'custom' | 'reports'>(canSendAbsent ? 'absentees' : 'reports');
@@ -41,8 +54,10 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
   const [message, setMessage] = useState(DEFAULT_CUSTOM_MESSAGE);
   const [sentIds, setSentIds] = useState<number[]>([]);
 
-  // Daily report modal state
+  // Reports state
   const [reportStudent, setReportStudent] = useState<StudentItem | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [quickSendingId, setQuickSendingId] = useState<number | null>(null);
 
   const filteredStudents = useMemo(() => {
     const q = search.trim();
@@ -52,6 +67,11 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
       return true;
     });
   }, [students, circleFilter, search]);
+
+  const studentsWithPhoneCount = useMemo(
+    () => filteredStudents.filter((s) => s.phones.length > 0).length,
+    [filteredStudents],
+  );
 
   const toggleStudent = (id: number) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -79,13 +99,33 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
     return `https://wa.me/${num}?text=${encodeURIComponent(formatForStudent(s))}`;
   };
 
+  const handleQuickSendToParent = async (s: StudentItem) => {
+    const phone = s.phones[0]?.number;
+    if (!phone || quickSendingId != null) return;
+    setQuickSendingId(s.id);
+    try {
+      const data = await fetchPeriodReport(api, s.id, date, reportPeriod);
+      const blob = await renderDailyReportPng(data);
+      const text = formatDailyReportText(data);
+      const filename = `report-${reportPeriod}-${s.id}-${date}.png`;
+      const outcome = await sharePngToParentWhatsapp(blob, filename, phone, text);
+      if (outcome.ok && outcome.message) toast(outcome.message);
+      else if (!outcome.ok && outcome.message) toast(outcome.message);
+    } catch (e) {
+      toast(errText(e));
+    } finally {
+      setQuickSendingId(null);
+    }
+  };
+
   const selectedCircle = circleFilter != null ? circles.find((c) => c.id === circleFilter) ?? null : null;
   const selectedStudents = students.filter((s) => selectedIds.includes(s.id));
+  const reportRange = computeReportRange(date, reportPeriod);
 
   return (
     <div className="space-y-3">
       {/* Sub-mode switcher */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-bg-alt border border-accent-light">
+      <div className={`grid ${canSendAbsent ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-xl bg-bg-alt border border-accent-light`}>
         {canSendAbsent && (
           <button
             type="button"
@@ -113,7 +153,7 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
             mode === 'reports' ? 'bg-white text-primary-deep shadow-sm' : 'text-muted hover:text-ink'
           }`}
         >
-          التقارير اليومية
+          التقارير
         </button>
       </div>
 
@@ -123,7 +163,7 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
           <div>
             <label className="flex items-center gap-1.5 text-xs text-muted mb-1">
               <Calendar className="w-3.5 h-3.5" />
-              <span>التاريخ</span>
+              <span>{mode === 'reports' && reportPeriod === 'weekly' ? 'نهاية الأسبوع' : mode === 'reports' && reportPeriod === 'monthly' ? 'الشهر' : 'التاريخ'}</span>
             </label>
             <input
               type="date"
@@ -132,7 +172,7 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
               onChange={(e) => {
                 if (e.target.value) setDate(e.target.value);
               }}
-              className={`${inputClass} py-2 h-10 text-xs`}
+              className="w-full h-10 rounded-xl border border-accent-light bg-white px-3 text-xs text-ink focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
             />
           </div>
           <div>
@@ -143,7 +183,7 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
             <select
               value={circleFilter ?? ''}
               onChange={(e) => setCircleFilter(e.target.value ? Number(e.target.value) : null)}
-              className={`${inputClass} py-1.5 h-10 text-xs`}
+              className="w-full h-10 rounded-xl border border-accent-light bg-white px-3 text-xs text-ink focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
             >
               <option value="">كل الحلقات</option>
               {circles.map((c) => (
@@ -325,14 +365,47 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
 
       {mode === 'reports' && (
         <div className="space-y-2.5">
+          {/* Period selector */}
+          <AppCard className="p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-primary-dark">نوع التقرير</span>
+              <span className="text-[11px] text-muted">{reportRange.badgeText}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-bg-alt border border-accent-light">
+              {(['daily', 'weekly', 'monthly'] as ReportPeriod[]).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setReportPeriod(p)}
+                  className={`min-h-[34px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                    reportPeriod === p ? 'bg-white text-primary-deep shadow-sm' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  {REPORT_PERIOD_LABELS[p]}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={studentsWithPhoneCount === 0}
+              onClick={() => setBatchOpen(true)}
+              className="w-full min-h-[42px] rounded-xl bg-success hover:opacity-90 disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-opacity cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              <span>
+                إرسال التقارير لجميع الطلاب ({studentsWithPhoneCount})
+              </span>
+            </button>
+          </AppCard>
+
           <div className="relative">
             <Search className="w-4 h-4 text-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ابحث باسم الطالب لإنشاء صورته اليومية…"
-              className={`${inputClass} pr-9 py-2 h-10 text-xs`}
+              placeholder={`ابحث باسم الطالب لإنشاء تقريره ال${REPORT_PERIOD_LABELS[reportPeriod]}…`}
+              className="w-full h-10 rounded-xl border border-accent-light bg-white pr-9 pl-3 text-xs text-ink placeholder:text-muted/80 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
             />
           </div>
 
@@ -340,24 +413,58 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
             <EmptyState message="لا يوجد طلاب مطابقون." icon={<FileText className="w-10 h-10" />} />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {filteredStudents.map((s) => (
-                <AppCard key={s.id} className="py-2.5 px-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-primary-deep truncate">{s.name}</div>
-                      <div className="text-xs text-muted truncate">{s.circleName || 'بلا حلقة'}</div>
+              {filteredStudents.map((s) => {
+                const hasPhone = s.phones.length > 0;
+                const isSending = quickSendingId === s.id;
+                return (
+                  <AppCard key={s.id} className="py-2.5 px-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold text-primary-deep truncate">{s.name}</div>
+                        <div className="text-xs text-muted truncate">
+                          {s.circleName || 'بلا حلقة'}
+                          {hasPhone ? (
+                            <>
+                              {' • '}
+                              <span dir="ltr" className="inline-block">
+                                {s.phones[0].display || s.phones[0].number}
+                              </span>
+                            </>
+                          ) : (
+                            ' • بلا رقم'
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {hasPhone && (
+                          <button
+                            type="button"
+                            disabled={quickSendingId != null}
+                            onClick={() => handleQuickSendToParent(s)}
+                            title="مشاركة التقرير مع رقم أهله مباشرة"
+                            className="h-9 px-2.5 rounded-lg bg-success text-white hover:opacity-90 disabled:opacity-60 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {isSending ? (
+                              <Spinner className="w-3.5 h-3.5 border-white/40 border-t-white" />
+                            ) : (
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            )}
+                            <span>للأهل</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setReportStudent(s)}
+                          className="h-9 px-3 rounded-lg bg-primary text-white hover:bg-primary-dark text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>التقرير</span>
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setReportStudent(s)}
-                      className="h-9 px-3 rounded-lg bg-primary text-white hover:bg-primary-dark text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>إنشاء التقرير</span>
-                    </button>
-                  </div>
-                </AppCard>
-              ))}
+                  </AppCard>
+                );
+              })}
             </div>
           )}
         </div>
@@ -379,8 +486,21 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
           api={api}
           studentId={reportStudent.id}
           studentName={reportStudent.name}
+          studentPhones={reportStudent.phones}
           initialDate={date}
+          initialPeriod={reportPeriod}
           onClose={() => setReportStudent(null)}
+        />
+      )}
+
+      {batchOpen && (
+        <BatchReportsModal
+          api={api}
+          students={filteredStudents}
+          date={date}
+          period={reportPeriod}
+          onPeriodChange={setReportPeriod}
+          onClose={() => setBatchOpen(false)}
         />
       )}
     </div>

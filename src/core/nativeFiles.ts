@@ -3,11 +3,13 @@
 interface NativeFilesBridge {
   savePng?: (base64Data: string, filename: string) => string;
   sharePng?: (base64Data: string, filename: string, text: string) => string;
+  sharePngToPhone?: (base64Data: string, filename: string, phone: string, text: string) => string;
 }
 
 interface NativeFileResult {
   ok?: boolean;
   location?: string;
+  mode?: string;
   error?: string;
 }
 
@@ -26,6 +28,18 @@ export function sanitizePngFilename(name: string): string {
   const cleaned = name.trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.\.+/g, '_');
   const base = !cleaned || cleaned === '.' ? `report-${Date.now()}.png` : cleaned;
   return base.toLowerCase().endsWith('.png') ? base : `${base}.png`;
+}
+
+export function normalizeWaDigits(phone: string): string {
+  let digits = (phone || '').replace(/[^0-9]/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  return digits;
+}
+
+export function buildWaLink(phone: string, text: string): string | null {
+  const digits = normalizeWaDigits(phone);
+  if (!digits) return null;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
 export async function blobToBase64(blob: Blob): Promise<string> {
@@ -171,3 +185,60 @@ export async function sharePngReport(
 
   return { ok: false, message: 'تعذّرت مشاركة التقرير على هذا الجهاز.' };
 }
+
+export async function sharePngToParentWhatsapp(
+  blob: Blob,
+  filename: string,
+  phone: string,
+  text: string,
+): Promise<{ ok: true; method: 'native-whatsapp' | 'native-chooser' | 'wa-link'; message?: string } | { ok: false; message: string }> {
+  const digits = normalizeWaDigits(phone);
+  if (!digits) {
+    return { ok: false, message: 'لا يوجد رقم هاتف صالح لولي الأمر.' };
+  }
+  const safeName = sanitizePngFilename(filename);
+  const bridge = getNativeFilesBridge();
+
+  if (bridge && typeof bridge.sharePngToPhone === 'function') {
+    try {
+      const b64 = await blobToBase64(blob);
+      const res = parseBridgeResult(bridge.sharePngToPhone(b64, safeName, digits, text));
+      if (res.ok) {
+        return {
+          ok: true,
+          method: res.mode === 'chooser' ? 'native-chooser' : 'native-whatsapp',
+          message:
+            res.mode === 'chooser'
+              ? 'واتساب غير مثبّت — فُتحت نافذة المشاركة مع صورة التقرير.'
+              : undefined,
+        };
+      }
+      return { ok: false, message: res.error || 'تعذّر فتح واتساب لإرسال التقرير.' };
+    } catch {
+      return { ok: false, message: 'تعذّر فتح واتساب لإرسال التقرير.' };
+    }
+  }
+
+  // Web browser / iOS fallback: open wa.me chat with formatted summary
+  const href = buildWaLink(digits, text);
+  if (href && typeof window !== 'undefined') {
+    try {
+      const a = document.createElement('a');
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return {
+        ok: true,
+        method: 'wa-link',
+        message: 'فُتحت محادثة ولي الأمر بملخص التقرير النصي (لإرفاق الصورة استخدم زر مشاركة).',
+      };
+    } catch {
+      return { ok: false, message: 'تعذّر فتح واتساب.' };
+    }
+  }
+  return { ok: false, message: 'تعذّر فتح واتساب على هذا الجهاز.' };
+}
+

@@ -1,19 +1,29 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
   ExternalLink,
+  Info,
   MessageCircle,
   Phone,
+  Play,
   RefreshCw,
   Save,
   Search,
+  Send,
+  UserPlus,
   X,
   XCircle,
 } from 'lucide-react';
 import { CircleSummary, PHONE_RELATIONS, PhoneEntry, StudentItem, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { errText, isoDate, today } from '../core/util';
+import {
+  MembershipState,
+  computeStudentInvite,
+  resolveGroupLinks,
+  safeHttpsHref,
+} from '../core/waInvites';
 import { useFeedback } from '../components/Feedback';
 import { InlinePhoneEditor } from '../components/InlinePhoneEditor';
 import { CommunicationsHub } from '../components/CommunicationsHub';
@@ -22,6 +32,7 @@ import {
   EmptyState,
   ErrorRetry,
   LoadingView,
+  Modal,
   PageHeader,
   SectionTitle,
   Spinner,
@@ -33,15 +44,6 @@ type JsonMap = Record<string, unknown>;
 function csvCell(v: string): string {
   const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
   return `"${safe.replace(/"/g, '""')}"`;
-}
-
-function safeHttpsHref(raw: string): string | null {
-  try {
-    const u = new URL(raw.trim());
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
-  } catch {
-    return null;
-  }
 }
 
 export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
@@ -75,6 +77,8 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [waMissingOnly, setWaMissingOnly] = useState(false);
   const [waSearch, setWaSearch] = useState('');
   const [waCheckResult, setWaCheckResult] = useState<string | null>(null);
+  const [invitedIds, setInvitedIds] = useState<number[]>([]);
+  const [batchInviteOpen, setBatchInviteOpen] = useState(false);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(query.trim()), 350);
@@ -258,7 +262,7 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 
   const withPhonesCount = students.filter((s) => s.phones.length > 0).length;
 
-  const extractMembership = (raw: unknown): 'joined' | 'missing' | 'no_phone' | 'unknown' => {
+  const extractMembership = (raw: unknown): MembershipState => {
     if (raw === 'joined' || raw === true) return 'joined';
     if (raw === 'missing' || raw === false) return 'missing';
     if (raw === 'no_phone') return 'no_phone';
@@ -273,16 +277,63 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 
   const parseStatusRow = (row: JsonMap, idx: number) => {
     const studentObj = row.student && typeof row.student === 'object' ? (row.student as JsonMap) : null;
+    const rawCircleId = studentObj?.circle_id ?? row.circle_id ?? (row.circle && typeof row.circle === 'object' ? (row.circle as JsonMap).id : null);
     return {
       key: Number(studentObj?.id ?? row.id ?? row.student_id ?? idx),
       name: String(studentObj?.name ?? row.name ?? row.student_name ?? '—'),
-      circle: String(studentObj?.circle ?? studentObj?.circle_name ?? row.circle_name ?? (typeof row.circle === 'string' ? row.circle : '')),
+      circle: String(
+        studentObj?.circle ??
+          studentObj?.circle_name ??
+          row.circle_name ??
+          (typeof row.circle === 'string'
+            ? row.circle
+            : row.circle && typeof row.circle === 'object'
+              ? (row.circle as JsonMap).name ?? ''
+              : ''),
+      ),
+      circleId: typeof rawCircleId === 'number' && Number.isFinite(rawCircleId) ? rawCircleId : null,
       inCircle: extractMembership(row.circle_group ?? row.circle_status ?? row.in_circle ?? row.circle_member ?? row.circle_ok),
       inGeneral: extractMembership(row.general ?? row.in_general ?? row.general_member ?? row.general_ok),
     };
   };
 
+  const studentsById = useMemo(() => {
+    const map = new Map<number, StudentItem>();
+    for (const s of students) map.set(s.id, s);
+    return map;
+  }, [students]);
+
+  const groupLinks = useMemo(() => resolveGroupLinks(waGeneral, waGroups), [waGeneral, waGroups]);
+
   const parsedWaStatus = waStatus.map(parseStatusRow);
+
+  const inviteActionsById = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof computeStudentInvite>>();
+    for (const row of parsedWaStatus) {
+      map.set(
+        row.key,
+        computeStudentInvite({
+          row,
+          student: studentsById.get(row.key) ?? null,
+          links: groupLinks,
+        }),
+      );
+    }
+    return map;
+  }, [parsedWaStatus, studentsById, groupLinks]);
+
+  const allMissingInvitable = useMemo(
+    () =>
+      parsedWaStatus
+        .map((row) => inviteActionsById.get(row.key)!)
+        .filter((a) => a && (a.missingCircle || a.missingGeneral) && !!a.waHref),
+    [parsedWaStatus, inviteActionsById],
+  );
+
+  const totalMissingCount = parsedWaStatus.filter((r) => r.inCircle === 'missing' || r.inGeneral === 'missing').length;
+  const remainingInvites = allMissingInvitable.filter((a) => !invitedIds.includes(a.studentId));
+  const markInvited = (id: number) =>
+    setInvitedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
 
   const filteredWaStatus = parsedWaStatus.filter((row) => {
     if (waMissingOnly && row.inCircle !== 'missing' && row.inGeneral !== 'missing') return false;
@@ -593,26 +644,43 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               trailing={waLastCheck ? <span className="text-[11px] text-muted">{waLastCheck}</span> : undefined}
             />
             {waStatus.length > 0 && (
-              <div className="flex flex-col sm:flex-row gap-2">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={waSearch}
-                    onChange={(e) => setWaSearch(e.target.value)}
-                    placeholder="بحث بالاسم أو الحلقة…"
-                    className={`${inputClass} pr-9`}
-                  />
+              <div className="space-y-2">
+                {totalMissingCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={allMissingInvitable.length === 0}
+                    onClick={() => setBatchInviteOpen(true)}
+                    className="w-full min-h-[42px] rounded-xl bg-success hover:opacity-90 disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-opacity cursor-pointer"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>
+                      دعوة جميع غير المنضمّين ({allMissingInvitable.length}
+                      {totalMissingCount > allMissingInvitable.length ? ` من ${totalMissingCount}` : ''})
+                    </span>
+                  </button>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={waSearch}
+                      onChange={(e) => setWaSearch(e.target.value)}
+                      placeholder="بحث بالاسم أو الحلقة…"
+                      className={`${inputClass} pr-9`}
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-ink px-2 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={waMissingOnly}
+                      onChange={(e) => setWaMissingOnly(e.target.checked)}
+                      className="w-4 h-4 accent-primary"
+                    />
+                    <span>غير المنضمّين فقط</span>
+                  </label>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-ink px-2 cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={waMissingOnly}
-                    onChange={(e) => setWaMissingOnly(e.target.checked)}
-                    className="w-4 h-4 accent-primary"
-                  />
-                  <span>غير المنضمّين فقط</span>
-                </label>
               </div>
             )}
 
@@ -620,25 +688,128 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               <EmptyState message="لا توجد نتائج فحص بعد." icon={<MessageCircle className="w-10 h-10" />} />
             ) : (
               <div className="space-y-2">
-                {filteredWaStatus.map((row) => (
-                  <AppCard key={row.key} className="py-2.5 px-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-ink truncate">{row.name}</div>
-                        {row.circle && <div className="text-xs text-muted truncate">{row.circle}</div>}
+                {filteredWaStatus.map((row) => {
+                  const inv = inviteActionsById.get(row.key);
+                  const isMissing = !!(inv && (inv.missingCircle || inv.missingGeneral));
+                  const wasInvited = invitedIds.includes(row.key);
+                  return (
+                    <AppCard key={row.key} className="py-2.5 px-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-ink truncate">{row.name}</div>
+                          {row.circle && <div className="text-xs text-muted truncate">{row.circle}</div>}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 shrink-0">
+                          {memberBadge(row.inCircle, 'الحلقة')}
+                          {memberBadge(row.inGeneral, 'العامة')}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-1.5 shrink-0">
-                        {memberBadge(row.inCircle, 'الحلقة')}
-                        {memberBadge(row.inGeneral, 'العامة')}
-                      </div>
-                    </div>
-                  </AppCard>
-                ))}
+                      {isMissing && inv && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-accent-light/60">
+                          {inv.waHref ? (
+                            <>
+                              <span dir="ltr" className="text-[11px] text-muted truncate inline-block">
+                                {inv.phoneDisplay || inv.phone}
+                              </span>
+                              <a
+                                href={inv.waHref}
+                                target="_blank"
+                                rel="noreferrer"
+                                onClick={() => markInvited(row.key)}
+                                className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shrink-0 ${
+                                  wasInvited ? 'bg-success-bg text-success' : 'bg-success text-white hover:opacity-90'
+                                }`}
+                              >
+                                {wasInvited ? <CheckCircle2 className="w-3.5 h-3.5" /> : <UserPlus className="w-3.5 h-3.5" />}
+                                <span>{wasInvited ? 'فُتحت الدعوة' : inv.buttonLabel}</span>
+                              </a>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-muted">{inv.reasonIfDisabled || 'غير متاح'}</span>
+                          )}
+                        </div>
+                      )}
+                    </AppCard>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
       </div>
+
+      {batchInviteOpen && (
+        <Modal
+          title="دعوة جميع غير المنضمّين"
+          wide
+          onClose={() => setBatchInviteOpen(false)}
+          footer={
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <span className="text-xs font-bold text-primary-deep tabular-nums">
+                فُتحت {allMissingInvitable.length - remainingInvites.length} من {allMissingInvitable.length}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBatchInviteOpen(false)}
+                  className="px-3 py-2 rounded-lg text-xs sm:text-sm text-muted hover:bg-bg-alt cursor-pointer"
+                >
+                  إغلاق
+                </button>
+                {remainingInvites.length > 0 && remainingInvites[0].waHref && (
+                  <a
+                    href={remainingInvites[0].waHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => markInvited(remainingInvites[0].studentId)}
+                    className="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold bg-success text-white hover:opacity-90 inline-flex items-center gap-1.5"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>دعوة التالي ({remainingInvites.length})</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <div className="rounded-xl bg-bg-alt border border-accent-light px-3 py-2.5 flex items-start gap-2 text-xs text-muted leading-relaxed">
+              <Info className="w-4 h-4 text-primary-dark shrink-0 mt-0.5" />
+              <span>
+                واجهة الخادم لا تحتوي على إرسال خلفي لدعوات المجموعات حالياً؛ يفتح كل زر محادثة ولي الأمر مباشرة في
+                واتساب مع رابط المجموعة غير المنضمّ إليها فقط.
+              </span>
+            </div>
+            <div className="divide-y divide-accent-light/70 max-h-[50vh] overflow-y-auto rounded-xl border border-accent-light bg-white px-3">
+              {allMissingInvitable.map((inv) => {
+                const done = invitedIds.includes(inv.studentId);
+                return (
+                  <div key={inv.studentId} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-ink truncate">{inv.name}</div>
+                      <div className="text-[11px] text-muted truncate">
+                        {inv.circle || 'بلا حلقة'} • {inv.phoneDisplay || inv.phone}
+                      </div>
+                    </div>
+                    <a
+                      href={inv.waHref!}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => markInvited(inv.studentId)}
+                      className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 shrink-0 ${
+                        done ? 'bg-success-bg text-success' : 'bg-success text-white hover:opacity-90'
+                      }`}
+                    >
+                      {done ? <CheckCircle2 className="w-3.5 h-3.5" /> : <MessageCircle className="w-3.5 h-3.5" />}
+                      <span>{done ? 'فُتحت' : inv.buttonLabel}</span>
+                    </a>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

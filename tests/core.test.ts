@@ -544,4 +544,209 @@ test('nativeFiles sanitizes filenames and delegates save/share to TahaFiles brid
   }
 });
 
+import {
+  aggregatePeriodReport,
+  computeReportRange,
+  formatDailyReportText as formatPeriodText,
+} from '../src/core/dailyReport';
+import { normalizeWaDigits, sharePngToParentWhatsapp } from '../src/core/nativeFiles';
+import { computeStudentInvite, resolveGroupLinks } from '../src/core/waInvites';
+import { RecGrade, RecKind, RecMode } from '../src/models';
+
+test('period reports compute daily/weekly/monthly ranges and aggregate real records', () => {
+  const daily = computeReportRange('2026-12-30', 'daily');
+  assert.equal(daily.from, '2026-12-30');
+  assert.equal(daily.to, '2026-12-30');
+
+  const weekly = computeReportRange('2026-12-30', 'weekly');
+  assert.equal(weekly.from, '2026-12-24');
+  assert.equal(weekly.to, '2026-12-30');
+  assert.match(weekly.headerTitle, /الأسبوعي/);
+
+  const monthly = computeReportRange('2026-11-15', 'monthly');
+  assert.equal(monthly.from, '2026-11-01');
+  assert.equal(monthly.to, '2026-11-30');
+  assert.match(monthly.badgeText, /نوفمبر 2026/);
+
+  const report = aggregatePeriodReport({
+    period: 'weekly',
+    anchorDate: '2026-12-30',
+    profile: {
+      student: { id: 101, name: 'يوسف', notes: '', circleId: 1, circleName: 'حلقة نافع', age: 12, phones: [] },
+      present: 0,
+      late: 0,
+      excused: 0,
+      absent: 0,
+      total: 0,
+      rate30: null,
+      rate90: null,
+      recentAttendance: [
+        { date: '2026-12-30', status: AttStatus.present },
+        { date: '2026-12-28', status: AttStatus.late },
+        { date: '2026-12-26', status: AttStatus.absent },
+        { date: '2026-12-01', status: AttStatus.present }, // outside week
+      ],
+      recitationCount: 0,
+      recitationCount30: 0,
+      recitationPages: 0,
+      lastPage: null,
+      daysSinceLastRecitation: null,
+      recentRecitations: [],
+      hasSabr: true,
+      sabrCount: 0,
+      sabrDaysSinceLast: null,
+      recentSabr: [],
+      courses: [],
+    },
+    recitations: [
+      {
+        id: 1,
+        studentId: 101,
+        date: '2026-12-29',
+        kind: RecKind.review,
+        mode: RecMode.pages,
+        fromPage: 10,
+        toPage: 12,
+        surah: null,
+        surahName: '',
+        rangeDisplay: 'ص 10–12',
+        grade: RecGrade.excellent,
+        notes: '',
+        ayahCount: 0,
+        fraction: null,
+        partnerId: null,
+        partnerName: '',
+        partnerRole: '',
+        naqarat: 2,
+        raddat: 1,
+      },
+      {
+        id: 2,
+        studentId: 101,
+        date: '2026-11-10', // outside week
+        kind: RecKind.newMem,
+        mode: RecMode.pages,
+        fromPage: 1,
+        toPage: 5,
+        surah: null,
+        surahName: '',
+        rangeDisplay: 'ص 1–5',
+        grade: RecGrade.good,
+        notes: '',
+        ayahCount: 0,
+        fraction: null,
+        partnerId: null,
+        partnerName: '',
+        partnerRole: '',
+        naqarat: 9,
+        raddat: 9,
+      },
+    ],
+    sabr: [
+      { id: 1, date: '2026-12-27', notes: 'الجزء 30 — ممتاز', daysAgo: 3 },
+      { id: 2, date: '2026-12-01', notes: 'قديم', daysAgo: 29 },
+    ],
+  });
+
+  assert.equal(report.attendanceCounts?.present, 1);
+  assert.equal(report.attendanceCounts?.late, 1);
+  assert.equal(report.attendanceCounts?.absent, 1);
+  assert.equal(report.attendanceCounts?.total, 3);
+  assert.equal(report.attendanceCounts?.rate, 67);
+  assert.equal(report.recitations.length, 1);
+  assert.equal(report.totals.pages, 3);
+  assert.equal(report.totals.naqarat, 2);
+  assert.equal(report.totals.raddat, 1);
+  assert.equal(report.sabr.length, 1);
+
+  const txt = formatPeriodText(report);
+  assert.match(txt, /تقرير الإنجاز الأسبوعي/);
+  assert.match(txt, /حاضر 1/);
+  assert.match(txt, /الجزء 30 — ممتاز/);
+});
+
+test('sharePngToParentWhatsapp delegates to native TahaFiles.sharePngToPhone and normalizes phone digits', async () => {
+  assert.equal(normalizeWaDigits('00963 991-112-233'), '963991112233');
+
+  const g = globalThis as unknown as {
+    window?: { TahaFiles?: { sharePngToPhone?: (b: string, n: string, p: string, t: string) => string } };
+  };
+  const origWindow = g.window;
+  const origFileReader = globalThis.FileReader;
+  class MockFileReader {
+    result: string | null = null;
+    onloadend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,AAA=';
+      this.onloadend?.();
+    }
+  }
+  globalThis.FileReader = MockFileReader as unknown as typeof FileReader;
+  let captured: [string, string, string, string] | null = null;
+  g.window = {
+    TahaFiles: {
+      sharePngToPhone: (b, n, p, t) => {
+        captured = [b, n, p, t];
+        return JSON.stringify({ ok: true, mode: 'whatsapp' });
+      },
+    },
+  };
+  try {
+    const res = await sharePngToParentWhatsapp(new Blob(['x'], { type: 'image/png' }), 'rep.png', '+963 991-112-233', 'مرحباً');
+    assert.equal(res.ok, true);
+    assert.equal(res.ok && res.method, 'native-whatsapp');
+    assert.deepEqual(captured, ['AAA=', 'rep.png', '963991112233', 'مرحباً']);
+
+    const bad = await sharePngToParentWhatsapp(new Blob(['x']), 'rep.png', '   ', 'مرحباً');
+    assert.equal(bad.ok, false);
+  } finally {
+    g.window = origWindow;
+    globalThis.FileReader = origFileReader;
+  }
+});
+
+test('waInvites builds targeted invite links only for missing groups', () => {
+  const links = resolveGroupLinks('https://chat.whatsapp.com/GENERAL', [
+    { id: 1, name: 'حلقة نافع', url: 'https://chat.whatsapp.com/CIRCLE1' },
+  ]);
+  const student = {
+    id: 101,
+    name: 'أحمد',
+    notes: '',
+    circleId: 1,
+    circleName: 'حلقة نافع',
+    age: 11,
+    phones: [{ key: 'primary', label: 'والد', number: '+963991112233', display: '0991112233' }],
+  };
+
+  const both = computeStudentInvite({
+    row: { key: 101, name: 'أحمد', circle: 'حلقة نافع', circleId: 1, inCircle: 'missing', inGeneral: 'missing' },
+    student,
+    links,
+  });
+  assert.equal(both.buttonLabel, 'دعوة للمجموعتين');
+  assert.ok(both.waHref?.includes('wa.me/963991112233'));
+  assert.ok(decodeURIComponent(both.waHref!).includes('CIRCLE1'));
+  assert.ok(decodeURIComponent(both.waHref!).includes('GENERAL'));
+
+  const circleOnly = computeStudentInvite({
+    row: { key: 101, name: 'أحمد', circle: 'حلقة نافع', circleId: 1, inCircle: 'missing', inGeneral: 'joined' },
+    student,
+    links,
+  });
+  assert.equal(circleOnly.buttonLabel, 'دعوة للحلقة');
+  assert.ok(decodeURIComponent(circleOnly.waHref!).includes('CIRCLE1'));
+  assert.ok(!decodeURIComponent(circleOnly.waHref!).includes('GENERAL'));
+
+  const noPhone = computeStudentInvite({
+    row: { key: 102, name: 'سالم', circle: 'حلقة نافع', circleId: 1, inCircle: 'missing', inGeneral: 'missing' },
+    student: { ...student, id: 102, phones: [] },
+    links,
+  });
+  assert.equal(noPhone.waHref, null);
+  assert.equal(noPhone.reasonIfDisabled, 'بلا رقم هاتف');
+});
+
+
 

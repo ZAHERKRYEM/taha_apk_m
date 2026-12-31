@@ -496,6 +496,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
           api={api}
           studentId={studentId}
           studentName={profile?.student.name || studentName}
+          studentPhones={profile?.student.phones}
           onClose={() => setReportOpen(false)}
         />
       )}
