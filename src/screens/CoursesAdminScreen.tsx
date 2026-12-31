@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { TeacherRef } from '../core/api';
+import { canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import {
   addDays,
@@ -293,7 +294,8 @@ const CourseDetailView: React.FC<{
   onEdit?: () => void;
   onDelete?: () => void;
 }> = ({ course, onBack, onEdit, onDelete }) => {
-  const { api, can } = useAuth();
+  const { api, user, can } = useAuth();
+  const allowExport = canExportFiles(user);
   const { toast, confirm } = useFeedback();
   const canWrite = can('courses.attendance');
 
@@ -447,16 +449,18 @@ const CourseDetailView: React.FC<{
         onBack={onBack}
         actions={
           <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={handleExport}
-              title="تصدير CSV"
-              aria-label="تصدير حضور الدورة CSV"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-primary-deep hover:bg-bg-alt cursor-pointer disabled:opacity-50"
-            >
-              {exporting ? <Spinner className="w-4 h-4 border-primary/30 border-t-primary" /> : <Download className="w-4.5 h-4.5" />}
-            </button>
+            {allowExport && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={handleExport}
+                title="تصدير CSV"
+                aria-label="تصدير حضور الدورة CSV"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-primary-deep hover:bg-bg-alt cursor-pointer disabled:opacity-50"
+              >
+                {exporting ? <Spinner className="w-4 h-4 border-primary/30 border-t-primary" /> : <Download className="w-4.5 h-4.5" />}
+              </button>
+            )}
             {onEdit && (
               <button
                 type="button"

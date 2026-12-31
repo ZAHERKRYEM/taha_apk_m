@@ -88,6 +88,8 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
   const [fraction, setFraction] = useState<number | null>(null);
   const [partnerId, setPartnerId] = useState<number | null>(null);
   const [partnerTouched, setPartnerTouched] = useState(false);
+  const [naqarat, setNaqarat] = useState(0);
+  const [raddat, setRaddat] = useState(0);
   const [mates, setMates] = useState<CircleMate[]>([]);
   const [records, setRecords] = useState<RecitationEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -223,6 +225,8 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
     setFraction(null);
     setPartnerId(null);
     setPartnerTouched(false);
+    setNaqarat(0);
+    setRaddat(0);
     setToPage(fromPage);
     applySuggestion(recs, lp, false, RecKind.newMemorization, RecMode.pages);
   };
@@ -231,6 +235,7 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
     setBusy(true);
     setError(null);
     try {
+      const safePartnerId = kind === RecKind.review ? partnerId : null;
       if (!editing) {
         await api.addRecitation({
           studentId,
@@ -243,7 +248,9 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
           grade,
           notes,
           fraction,
-          partnerId,
+          partnerId: safePartnerId,
+          naqarat,
+          raddat,
         });
       } else {
         await api.updateRecitation({
@@ -257,8 +264,10 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
           grade,
           notes,
           fraction,
-          partnerId,
-          partnerTouched,
+          partnerId: safePartnerId,
+          partnerTouched: partnerTouched || (editing.partnerRole === 'reciter' && kind !== RecKind.review),
+          naqarat,
+          raddat,
         });
       }
       dirtyRef.current = true;
@@ -271,6 +280,8 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
       setFraction(null);
       setPartnerId(null);
       setPartnerTouched(false);
+      setNaqarat(0);
+      setRaddat(0);
       await load(true);
     } catch (e) {
       setError(e instanceof ApiException ? e.message : 'تعذّر الحفظ، حاول مجدداً.');
@@ -291,8 +302,10 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
     setGrade(rec.grade);
     setNotes(rec.notes);
     setFraction(rec.fraction);
-    setPartnerId(rec.partnerRole === 'reciter' ? rec.partnerId : null);
+    setPartnerId(rec.partnerRole === 'reciter' && rec.kind === RecKind.review ? rec.partnerId : null);
     setPartnerTouched(false);
+    setNaqarat(rec.naqarat ?? 0);
+    setRaddat(rec.raddat ?? 0);
     bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -385,7 +398,18 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
                   <label className="block text-xs font-bold text-primary-dark mb-1.5">النوع</label>
                   <div className="grid grid-cols-3 gap-1.5">
                     {REC_KIND_ORDER.map((k) => (
-                      <button key={k} type="button" onClick={() => setKind(k)} className={chipCls(kind === k)}>
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => {
+                          setKind(k);
+                          if (k !== RecKind.review && partnerId != null) {
+                            setPartnerId(null);
+                            setPartnerTouched(true);
+                          }
+                        }}
+                        className={chipCls(kind === k)}
+                      >
                         {REC_KIND_LABEL[k]}
                       </button>
                     ))}
@@ -548,10 +572,86 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
                   </div>
                 </div>
 
-                {/* Partner */}
-                {(!editing || editing.partnerRole !== 'listener') && (
+                {/* Naqarat & Raddat counters */}
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-xs font-bold text-primary-dark mb-1.5">يسرد مع (اختياري)</label>
+                    <label htmlFor="rec-naqarat" className="block text-xs font-bold text-primary-dark mb-1.5">
+                      النقرات
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setNaqarat((v) => Math.max(0, v - 1))}
+                        aria-label="إنقاص النقرات"
+                        className="w-10 h-10 rounded-[10px] bg-accent-light hover:bg-primary/25 text-primary-deep flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <input
+                        id="rec-naqarat"
+                        type="number"
+                        min={0}
+                        max={999}
+                        dir="ltr"
+                        value={naqarat}
+                        onChange={(e) => {
+                          const n = Number.parseInt(e.target.value, 10);
+                          setNaqarat(Number.isNaN(n) ? 0 : Math.max(0, Math.min(999, n)));
+                        }}
+                        className={`${inputClass} text-center font-bold tabular-nums h-10 py-1`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setNaqarat((v) => Math.min(999, v + 1))}
+                        aria-label="زيادة النقرات"
+                        className="w-10 h-10 rounded-[10px] bg-accent-light hover:bg-primary/25 text-primary-deep flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="rec-raddat" className="block text-xs font-bold text-primary-dark mb-1.5">
+                      الردّات
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setRaddat((v) => Math.max(0, v - 1))}
+                        aria-label="إنقاص الردات"
+                        className="w-10 h-10 rounded-[10px] bg-accent-light hover:bg-primary/25 text-primary-deep flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <input
+                        id="rec-raddat"
+                        type="number"
+                        min={0}
+                        max={999}
+                        dir="ltr"
+                        value={raddat}
+                        onChange={(e) => {
+                          const n = Number.parseInt(e.target.value, 10);
+                          setRaddat(Number.isNaN(n) ? 0 : Math.max(0, Math.min(999, n)));
+                        }}
+                        className={`${inputClass} text-center font-bold tabular-nums h-10 py-1`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setRaddat((v) => Math.min(999, v + 1))}
+                        aria-label="زيادة الردات"
+                        className="w-10 h-10 rounded-[10px] bg-accent-light hover:bg-primary/25 text-primary-deep flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Partner (review mode only) */}
+                {kind === RecKind.review && (!editing || editing.partnerRole !== 'listener') && (
+                  <div>
+                    <label className="block text-xs font-bold text-primary-dark mb-1.5">يسرد مع (اختياري — للمراجعة فقط)</label>
                     <select
                       value={partnerId ?? ''}
                       onChange={(e) => {
@@ -618,6 +718,8 @@ export const RecitationSheet: React.FC<RecitationSheetProps> = ({
                             REC_KIND_LABEL[r.kind],
                             r.date,
                             r.partnerName ? (r.partnerRole === 'listener' ? `سُرد له: ${r.partnerName}` : `سرد مع ${r.partnerName}`) : '',
+                            (r.naqarat ?? 0) > 0 ? `نقرات: ${r.naqarat}` : '',
+                            (r.raddat ?? 0) > 0 ? `ردّات: ${r.raddat}` : '',
                             r.notes,
                           ]
                             .filter(Boolean)

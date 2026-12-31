@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
+import { isTeacherRole } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { errText } from '../core/util';
 import { AppCard, EmptyState, ErrorRetry, LoadingView, PageHeader } from '../components/ui';
@@ -17,7 +18,8 @@ interface ReadOnlyListScreenProps {
 }
 
 export const ReadOnlyListScreen: React.FC<ReadOnlyListScreenProps> = ({ kind, onBack }) => {
-  const { api } = useAuth();
+  const { api, user } = useAuth();
+  const teacherScoped = isTeacherRole(user);
   const [rows, setRows] = useState<ListRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedTeacher, setSelectedTeacher] = useState<{ id: number; name: string } | null>(null);
@@ -69,8 +71,8 @@ export const ReadOnlyListScreen: React.FC<ReadOnlyListScreenProps> = ({ kind, on
     );
   }
 
-  const title = kind === 'teachers' ? 'الأساتذة' : 'الدورات';
-  const emptyText = kind === 'teachers' ? 'لا يوجد أساتذة.' : 'لا توجد دورات.';
+  const title = kind === 'teachers' ? (teacherScoped ? 'ملفي' : 'الأساتذة') : 'الدورات';
+  const emptyText = kind === 'teachers' ? (teacherScoped ? 'لا توجد بيانات لملفك.' : 'لا يوجد أساتذة.') : 'لا توجد دورات.';
 
   return (
     <div className="min-h-full">

@@ -399,5 +399,68 @@ test('offline-first helpers: isCacheStale, shouldRunAutoSync, and PendingQueue.a
   assert.equal(overlaid.students[1].status, null);
 });
 
+import {
+  PHONE_RELATIONS,
+  canExportFiles,
+  isTeacherRole,
+  parseDailyReport,
+  parsePhonePreview,
+  roleScopedLabels,
+} from '../src/core/appModels';
+import { formatDailyReportText } from '../src/core/dailyReport';
 
+test('teacher scoping, export restrictions, phone relations, naqarat/raddat, and daily report helpers', () => {
+  const admin = parseAppUser({ id: 1, role: 'admin', capabilities: ['circles.read', 'circles.manage'] });
+  const teacher = parseAppUser({ id: 2, role: 'teacher', capabilities: ['circles.read', 'students.read'] });
+  const teacherSabr = parseAppUser({ id: 3, role: 'teacher_sabr', capabilities: ['circles.read', 'sabr.add'] });
 
+  assert.equal(isTeacherRole(admin), false);
+  assert.equal(isTeacherRole(teacher), true);
+  assert.equal(isTeacherRole(teacherSabr), true);
+
+  assert.equal(canExportFiles(admin), true);
+  assert.equal(canExportFiles(teacher), false);
+  assert.equal(canExportFiles(teacherSabr), false);
+
+  const tLabels = roleScopedLabels(teacher);
+  assert.equal(tLabels.teachers, 'ملفي');
+  assert.equal(tLabels.circles, 'حلقتي');
+  assert.equal(tLabels.daily, 'اليومية');
+  const aLabels = roleScopedLabels(admin);
+  assert.equal(aLabels.teachers, 'الأساتذة');
+  assert.equal(aLabels.circles, 'الحلقات');
+
+  assert.deepEqual([...PHONE_RELATIONS], ['والد', 'والدة', 'أخ', 'أخت', 'جد', 'عم', 'خال']);
+
+  const rec = parseRecitationEntry({ id: 9, kind: 'review', naqarat: 3, raddat: 1, partner_id: 5, partner_name: 'علي' });
+  assert.equal(rec.naqarat, 3);
+  assert.equal(rec.raddat, 1);
+
+  const prev = parsePhonePreview({
+    token: 'tok-phone',
+    description: 'إضافة رقم +963900000001 (والد)',
+    expires_in: 1800,
+    phones: [{ key: 'primary', label: 'والد', number: '+963900000001', display: '0900000001' }],
+  });
+  assert.equal(prev.token, 'tok-phone');
+  assert.equal(prev.phones[0].label, 'والد');
+
+  const dr = parseDailyReport({
+    student: { id: 10, name: 'محمد', circle: 'حلقة أبي' },
+    date: '2026-12-30',
+    weekday: 'الأربعاء',
+    attendance: { status: 'present', status_display: 'حاضر' },
+    recitations: [
+      { range: 'الملك (1)', kind: 'review', kind_display: 'مراجعة', grade_display: 'ممتاز', naqarat: 2, raddat: 1, partner_name: 'سالم', partner_role: 'reciter', notes: '' },
+    ],
+    sabr: [{ notes: 'جزء عم ممتاز' }],
+    totals: { pages: 1, naqarat: 2, raddat: 1 },
+  });
+  assert.equal(dr.student.name, 'محمد');
+  assert.equal(dr.totals.naqarat, 2);
+  const txt = formatDailyReportText(dr);
+  assert.match(txt, /محمد/);
+  assert.match(txt, /حاضر/);
+  assert.match(txt, /نقرات: 2/);
+  assert.match(txt, /جزء عم ممتاز/);
+});

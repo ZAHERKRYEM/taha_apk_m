@@ -221,7 +221,7 @@ export const CirclesAdminScreen: React.FC<{ onBack: () => void }> = ({ onBack })
           <div className="space-y-2">
             {circles.map((c, idx) => {
               const teacher = c.substitute
-                ? `${c.substitute.name} (بديل اليوم)`
+                ? `${c.teacher?.name ?? 'بلا أستاذ'} • بديل مؤقت: ${c.substitute.name}`
                 : (c.teacher?.name ?? 'بلا أستاذ');
               return (
                 <div
@@ -459,6 +459,12 @@ export const CirclesAdminScreen: React.FC<{ onBack: () => void }> = ({ onBack })
           }
         >
           <div className="space-y-3">
+            {assignTeacher.mode === 'temporary' && (
+              <div className="rounded-xl bg-bg-alt border border-accent-light px-3 py-2 text-xs text-muted leading-relaxed">
+                يُربط حساب الأستاذ البديل بهذه الحلقة مؤقتاً لليوم فقط دون استبدال الأستاذ الأساسي
+                {assignTeacher.circle.teacher ? ` (${assignTeacher.circle.teacher.name})` : ''}، وتظهر الحلقة بالتوازي مع حلقة البديل.
+              </div>
+            )}
             <div>
               <label className="block text-xs text-muted mb-1">اختر أستاذاً</label>
               <select

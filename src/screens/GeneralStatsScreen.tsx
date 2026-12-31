@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Cake, CalendarRange, Download, Search } from 'lucide-react';
+import { canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { GeneralStats, PersonStat, PopulationStats, RatePoint, SabrStats } from '../core/statsModels';
 import { addDays, errText, isoDate, today } from '../core/util';
@@ -81,7 +82,8 @@ interface GeneralStatsScreenProps {
 }
 
 export const GeneralStatsScreen: React.FC<GeneralStatsScreenProps> = ({ onOpenStudent }) => {
-  const { api } = useAuth();
+  const { api, user } = useAuth();
+  const allowExport = canExportFiles(user);
   const { toast } = useFeedback();
   const [from, setFrom] = useState(() => isoDate(addDays(today(), -29)));
   const [to, setTo] = useState(() => isoDate(today()));
@@ -374,26 +376,28 @@ export const GeneralStatsScreen: React.FC<GeneralStatsScreenProps> = ({ onOpenSt
               <span>{ageMin == null && ageMax == null ? 'العمر' : `العمر ${ageMin ?? '…'}–${ageMax ?? '…'}`}</span>
             </button>
           )}
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={async () => {
-              if (!api || exporting) return;
-              setExporting(true);
-              try {
-                const name = await api.exportStatsPdf({ from, to, scope, who, sort, ageMin, ageMax });
-                toast(`تم تنزيل ${name}`);
-              } catch (e) {
-                toast(errText(e));
-              } finally {
-                setExporting(false);
-              }
-            }}
-            className="px-3 py-1.5 rounded-full text-xs font-bold border border-primary/40 bg-accent-light/60 hover:bg-accent-light text-primary-deep inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-          >
-            <Download className={`w-3.5 h-3.5 ${exporting ? 'animate-pulse' : ''}`} />
-            <span>تقرير PDF</span>
-          </button>
+          {allowExport && (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={async () => {
+                if (!api || exporting) return;
+                setExporting(true);
+                try {
+                  const name = await api.exportStatsPdf({ from, to, scope, who, sort, ageMin, ageMax });
+                  toast(`تم تنزيل ${name}`);
+                } catch (e) {
+                  toast(errText(e));
+                } finally {
+                  setExporting(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-full text-xs font-bold border border-primary/40 bg-accent-light/60 hover:bg-accent-light text-primary-deep inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <Download className={`w-3.5 h-3.5 ${exporting ? 'animate-pulse' : ''}`} />
+              <span>تقرير PDF</span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ApiException } from '../core/api';
-import { CircleSummary, StudentItem } from '../core/appModels';
+import { CircleSummary, PHONE_RELATIONS, StudentItem } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { errText } from '../core/util';
 import { PageHeader, Spinner, inputClass, primaryBtnClass } from '../components/ui';
@@ -172,7 +172,17 @@ export const StudentFormScreen: React.FC<StudentFormScreenProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">صفة صاحب الرقم (اختياري)</label>
-                <input type="text" value={phoneLabel} onChange={(e) => setPhoneLabel(e.target.value)} className={inputClass} />
+                <select value={phoneLabel} onChange={(e) => setPhoneLabel(e.target.value)} className={inputClass}>
+                  <option value="">— اختر صلة القرابة —</option>
+                  {phoneLabel && !(PHONE_RELATIONS as readonly string[]).includes(phoneLabel) && (
+                    <option value={phoneLabel}>{phoneLabel} (حالي)</option>
+                  )}
+                  {PHONE_RELATIONS.map((rel) => (
+                    <option key={rel} value={rel}>
+                      {rel}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">رقم احتياطي ١</label>
@@ -180,7 +190,17 @@ export const StudentFormScreen: React.FC<StudentFormScreenProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">صفة احتياطي ١</label>
-                <input type="text" value={alt1Label} onChange={(e) => setAlt1Label(e.target.value)} className={inputClass} />
+                <select value={alt1Label} onChange={(e) => setAlt1Label(e.target.value)} className={inputClass}>
+                  <option value="">— اختر صلة القرابة —</option>
+                  {alt1Label && !(PHONE_RELATIONS as readonly string[]).includes(alt1Label) && (
+                    <option value={alt1Label}>{alt1Label} (حالي)</option>
+                  )}
+                  {PHONE_RELATIONS.map((rel) => (
+                    <option key={rel} value={rel}>
+                      {rel}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">رقم احتياطي ٢</label>
@@ -188,7 +208,17 @@ export const StudentFormScreen: React.FC<StudentFormScreenProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-muted mb-1">صفة احتياطي ٢</label>
-                <input type="text" value={alt2Label} onChange={(e) => setAlt2Label(e.target.value)} className={inputClass} />
+                <select value={alt2Label} onChange={(e) => setAlt2Label(e.target.value)} className={inputClass}>
+                  <option value="">— اختر صلة القرابة —</option>
+                  {alt2Label && !(PHONE_RELATIONS as readonly string[]).includes(alt2Label) && (
+                    <option value={alt2Label}>{alt2Label} (حالي)</option>
+                  )}
+                  {PHONE_RELATIONS.map((rel) => (
+                    <option key={rel} value={rel}>
+                      {rel}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </div>

@@ -10,7 +10,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { CircleSummary } from '../core/appModels';
+import { CircleSummary, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { PendingQueue } from '../core/pendingQueue';
 import { subscribeSyncCompleted } from '../core/sync';
@@ -56,7 +56,8 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
   onBack,
   onOpenStudent,
 }) => {
-  const { api, can } = useAuth();
+  const { api, user, can } = useAuth();
+  const allowExport = canExportFiles(user);
   const { toast, confirm } = useFeedback();
   const [date, setDate] = useState<Date>(() => (initialDate ? parseIsoDate(initialDate) : today()));
   const [sheet, setSheet] = useState<StudentsSheet | null>(null);
@@ -250,27 +251,29 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
         onBack={onBack}
         actions={
           <>
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={async () => {
-                if (!api || exporting) return;
-                setExporting(true);
-                try {
-                  const name = await api.exportAttendanceCsv({ date: dateIso, circleId: circle.id });
-                  toast(`تم تنزيل ${name}`);
-                } catch (e) {
-                  toast(errText(e));
-                } finally {
-                  setExporting(false);
-                }
-              }}
-              title="تصدير CSV"
-              aria-label="تصدير حضور الحلقة CSV"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-primary-deep hover:bg-bg-alt cursor-pointer disabled:opacity-50"
-            >
-              <Download className={`w-4.5 h-4.5 ${exporting ? 'animate-pulse' : ''}`} />
-            </button>
+            {allowExport && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={async () => {
+                  if (!api || exporting) return;
+                  setExporting(true);
+                  try {
+                    const name = await api.exportAttendanceCsv({ date: dateIso, circleId: circle.id });
+                    toast(`تم تنزيل ${name}`);
+                  } catch (e) {
+                    toast(errText(e));
+                  } finally {
+                    setExporting(false);
+                  }
+                }}
+                title="تصدير CSV"
+                aria-label="تصدير حضور الحلقة CSV"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-primary-deep hover:bg-bg-alt cursor-pointer disabled:opacity-50"
+              >
+                <Download className={`w-4.5 h-4.5 ${exporting ? 'animate-pulse' : ''}`} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => shift(-1)}

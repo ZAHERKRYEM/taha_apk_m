@@ -16,6 +16,10 @@ import {
   AbsenteesDay,
   AppUser,
   CircleSummary,
+  DailyReportData,
+  PHONE_RELATIONS,
+  PhoneEntry,
+  PhonePreviewResult,
   SabrItem,
   StudentProfile,
   StudentsPage,
@@ -24,6 +28,9 @@ import {
   parseAbsenteesDay,
   parseAppUser,
   parseCircleSummary,
+  parseDailyReport,
+  parsePhoneEntry,
+  parsePhonePreview,
   parseSabrItem,
   parseStudentProfile,
   parseStudentsPage,
@@ -140,6 +147,8 @@ export interface AddRecitationParams {
   clientUid?: string;
   fraction?: number | null;
   partnerId?: number | null;
+  naqarat?: number;
+  raddat?: number;
 }
 
 export interface UpdateRecitationParams {
@@ -155,6 +164,8 @@ export interface UpdateRecitationParams {
   fraction?: number | null;
   partnerId?: number | null;
   partnerTouched?: boolean;
+  naqarat?: number;
+  raddat?: number;
 }
 
 type JsonMap = Record<string, unknown>;
@@ -573,6 +584,46 @@ export class AdminApi {
     return { items, count, daysSinceLast };
   }
 
+  async phoneRelations(): Promise<string[]> {
+    try {
+      const body = await this.get('phone-relations/');
+      const rels = Array.isArray(body.relations) ? body.relations.map(String).filter(Boolean) : [];
+      return rels.length > 0 ? rels : [...PHONE_RELATIONS];
+    } catch {
+      return [...PHONE_RELATIONS];
+    }
+  }
+
+  async studentPhones(studentId: number, opts?: GetOptions): Promise<PhoneEntry[]> {
+    const body = await this.get(`students/${studentId}/phones/`, undefined, opts);
+    return asList(body.phones).map(parsePhoneEntry);
+  }
+
+  async previewStudentPhone(
+    studentId: number,
+    payload: {
+      action: 'add' | 'edit' | 'delete' | 'move';
+      number?: string;
+      label?: string;
+      priority?: string;
+      key?: string;
+      direction?: 'up' | 'down';
+    },
+  ): Promise<PhonePreviewResult> {
+    const body = await this.post(`students/${studentId}/phones/preview/`, payload);
+    return parsePhonePreview(body);
+  }
+
+  async confirmStudentPhone(studentId: number, token: string): Promise<PhoneEntry[]> {
+    const body = await this.post(`students/${studentId}/phones/confirm/`, { token });
+    return asList(body.phones).map(parsePhoneEntry);
+  }
+
+  async studentDailyReport(studentId: number, date?: string, opts?: GetOptions): Promise<DailyReportData> {
+    const body = await this.get(`students/${studentId}/daily-report/`, { date }, opts);
+    return parseDailyReport(body);
+  }
+
   // ── المساعد الإحصائي ──
   async assistantMeta(): Promise<JsonMap> {
     return this.get('assistant/meta/');
@@ -607,6 +658,12 @@ export class AdminApi {
     if (p.grade != null) out.grade = p.grade;
     if (p.notes && p.notes.trim()) out.notes = p.notes.trim();
     if (p.clientUid) out.client_uid = p.clientUid;
+    if (typeof p.naqarat === 'number' && Number.isFinite(p.naqarat)) {
+      out.naqarat = Math.max(0, Math.min(999, Math.trunc(p.naqarat)));
+    }
+    if (typeof p.raddat === 'number' && Number.isFinite(p.raddat)) {
+      out.raddat = Math.max(0, Math.min(999, Math.trunc(p.raddat)));
+    }
     return out;
   }
 
@@ -615,7 +672,7 @@ export class AdminApi {
       student_id: p.studentId,
       ...this.recitationBody(p),
     };
-    if (p.partnerId != null) payload.partner_id = p.partnerId;
+    if (p.kind === RecKind.review && p.partnerId != null) payload.partner_id = p.partnerId;
     const body = await this.post('recitations/add/', payload, !!p.clientUid);
     return parseRecitationEntry(body.recitation as JsonMap);
   }
@@ -625,7 +682,9 @@ export class AdminApi {
       id: p.id,
       ...this.recitationBody(p),
     };
-    if (p.partnerTouched) payload.partner_id = p.partnerId ?? '';
+    if (p.partnerTouched) {
+      payload.partner_id = p.kind === RecKind.review && p.partnerId != null ? p.partnerId : '';
+    }
     const body = await this.post('recitations/update/', payload);
     return parseRecitationEntry(body.recitation as JsonMap);
   }

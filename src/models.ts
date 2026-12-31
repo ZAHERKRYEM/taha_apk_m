@@ -214,6 +214,8 @@ export interface RecitationEntry {
   partnerId: number | null;
   partnerName: string;
   partnerRole: string;
+  naqarat: number | null;
+  raddat: number | null;
 }
 
 // ── Parsers ──────────────────────────────────────────────
@@ -327,5 +329,7 @@ export function parseRecitationEntry(j: JsonMap): RecitationEntry {
     partnerId: asNullInt(j.partner_id),
     partnerName: asStr(j.partner_name),
     partnerRole: asStr(j.partner_role),
+    naqarat: asNullInt(j.naqarat),
+    raddat: asNullInt(j.raddat),
   };
 }

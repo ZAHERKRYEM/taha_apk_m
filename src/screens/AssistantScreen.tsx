@@ -1,6 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Code2, Play, Plus, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Code2, Download, Mic, Play, Plus, SlidersHorizontal, Sparkles, Square, Trash2 } from 'lucide-react';
 import { useAuth } from '../core/auth';
+import {
+  TinyAsrStatus,
+  isTinyAsrLoaded,
+  isTinyAsrPreviouslyDownloaded,
+  isVoiceRecordingSupported,
+  loadTinyAsr,
+  transcribeArabicBlob,
+} from '../core/tinyAsr';
 import { errText } from '../core/util';
 import {
   AppCard,
@@ -82,6 +90,99 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<JsonMap | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+
+  // TinyASR local voice-to-text state
+  const [asrStatus, setAsrStatus] = useState<TinyAsrStatus>(() =>
+    isTinyAsrLoaded() ? 'ready' : 'idle',
+  );
+  const [asrPreviouslySaved, setAsrPreviouslySaved] = useState(() => isTinyAsrPreviouslyDownloaded());
+  const [asrProgress, setAsrProgress] = useState(0);
+  const [asrError, setAsrError] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const handleDownloadAsr = async () => {
+    if (asrStatus === 'downloading') return;
+    setAsrStatus('downloading');
+    setAsrProgress(0);
+    setAsrError(null);
+    try {
+      await loadTinyAsr((p) => setAsrProgress(p.progress));
+      setAsrPreviouslySaved(true);
+      setAsrStatus('ready');
+    } catch (e) {
+      setAsrError(errText(e) || 'تعذّر تحميل مودل TinyASR — تحقق من الاتصال بالإنترنت.');
+      setAsrStatus('error');
+    }
+  };
+
+  const stopRecording = () => {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    }
+    setRecording(false);
+  };
+
+  const toggleVoiceRecord = async () => {
+    if (recording) {
+      stopRecording();
+      return;
+    }
+    if (!isVoiceRecordingSupported()) {
+      setAsrError('جهازك أو متصفحك لا يدعم التسجيل الصوتي.');
+      return;
+    }
+    setAsrError(null);
+    try {
+      if (!isTinyAsrLoaded()) {
+        await handleDownloadAsr();
+        if (!isTinyAsrLoaded()) return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      const mr = new MediaRecorder(stream);
+      recorderRef.current = mr;
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        if (blob.size === 0) return;
+        setAsrStatus('transcribing');
+        try {
+          const text = await transcribeArabicBlob(blob);
+          if (text) {
+            setQuestion((prev) => `${prev.trim() ? `${prev.trim()} ` : ''}${text}`.slice(0, 500));
+          } else {
+            setAsrError('لم يُلتقط كلام واضح — حاول التسجيل مجدداً.');
+          }
+          setAsrStatus('ready');
+        } catch (e) {
+          setAsrError(errText(e) || 'تعذّر تحويل الصوت إلى نص.');
+          setAsrStatus('ready');
+        }
+      };
+      mr.start();
+      setRecording(true);
+    } catch {
+      setAsrError('تعذّر الوصول إلى الميكروفون — تأكد من منح الصلاحية.');
+      setRecording(false);
+    }
+  };
 
   // Manual builder state (populated from GET /assistant/meta/)
   const [meta, setMeta] = useState<JsonMap | null>(null);
@@ -341,7 +442,71 @@ export const AssistantScreen: React.FC<{ onBack: () => void }> = ({ onBack }) =>
                 placeholder="اكتب سؤالك عن الحضور أو السبر أو التسميع…"
                 className={inputClass}
               />
-              <div className="text-[11px] text-muted text-left tabular-nums mt-1">{question.length}/500</div>
+              <div className="flex items-center justify-between gap-2 mt-1.5 flex-wrap">
+                {/* TinyASR Voice Input */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {asrStatus === 'ready' || asrStatus === 'transcribing' ? (
+                    <button
+                      type="button"
+                      disabled={asrStatus === 'transcribing'}
+                      onClick={toggleVoiceRecord}
+                      className={`h-9 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                        recording
+                          ? 'bg-error text-white animate-pulse'
+                          : 'bg-accent-light text-primary-deep hover:brightness-95'
+                      }`}
+                    >
+                      {asrStatus === 'transcribing' ? (
+                        <>
+                          <Spinner className="w-3.5 h-3.5" />
+                          <span>جارٍ التحويل إلى نص…</span>
+                        </>
+                      ) : recording ? (
+                        <>
+                          <Square className="w-3.5 h-3.5" />
+                          <span>إيقاف التسجيل</span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>تسجيل صوتي (TinyASR)</span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={asrStatus === 'downloading'}
+                      onClick={handleDownloadAsr}
+                      className="h-9 px-3 rounded-xl border border-accent-light bg-white hover:bg-bg-alt text-primary-deep text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {asrStatus === 'downloading' ? (
+                        <>
+                          <Spinner className="w-3.5 h-3.5" />
+                          <span className="tabular-nums">جارٍ تحميل TinyASR… {asrProgress}%</span>
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-3.5 h-3.5" />
+                          <span>{asrPreviouslySaved ? 'تفعيل TinyASR' : 'تحميل مودل TinyASR'}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  {asrStatus === 'downloading' && (
+                    <div className="w-24 h-1.5 rounded-full bg-bg-alt overflow-hidden">
+                      <div
+                        className="h-full bg-primary transition-all"
+                        style={{ width: `${asrProgress}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+                <div className="text-[11px] text-muted text-left tabular-nums">{question.length}/500</div>
+              </div>
+              {asrError && (
+                <p className="text-[11.5px] text-error mt-1">{asrError}</p>
+              )}
             </div>
 
             <button type="button" disabled={busy} onClick={() => ask()} className={primaryBtnClass}>

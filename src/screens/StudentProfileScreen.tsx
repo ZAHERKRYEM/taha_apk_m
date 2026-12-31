@@ -19,6 +19,7 @@ import { errText, isoDate, prettyIso, today } from '../core/util';
 import { ATT_STATUS_LABEL, AttStatus, REC_KIND_LABEL, STATUS_COLORS } from '../models';
 import { useFeedback } from '../components/Feedback';
 import { RecitationSheet } from '../components/RecitationSheet';
+import { DailyReportModal } from '../components/DailyReportModal';
 import {
   AppCard,
   CountChip,
@@ -56,6 +57,7 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [reciting, setReciting] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [moveCircles, setMoveCircles] = useState<CircleSummary[] | null>(null);
   const [sabrModal, setSabrModal] = useState<{ item?: SabrItem; date: string; notes: string } | null>(null);
   const [fullSabr, setFullSabr] = useState<{ items: SabrItem[]; count: number } | null>(null);
@@ -287,14 +289,22 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               {profile.courses.length > 0 && kvRow(<GraduationCap className="w-4.5 h-4.5" />, 'الدورات', profile.courses.join('، '))}
             </AppCard>
 
-            {can('recitation.write') && (
-              <div className="pt-1">
-                <button type="button" onClick={() => setReciting(true)} className={primaryBtnClass}>
+            <div className="pt-1 flex gap-2">
+              {can('recitation.write') && (
+                <button type="button" onClick={() => setReciting(true)} className={`${primaryBtnClass} flex-1`}>
                   <Mic className="w-5 h-5" />
                   <span>تسميع</span>
                 </button>
-              </div>
-            )}
+              )}
+              <button
+                type="button"
+                onClick={() => setReportOpen(true)}
+                className="min-h-[48px] px-4 rounded-xl border border-primary text-primary-deep bg-white hover:bg-bg-alt text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+              >
+                <FileText className="w-4.5 h-4.5" />
+                <span>التقرير اليومي</span>
+              </button>
+            </div>
 
             {can('students.contacts') && profile.student.phones.length > 0 && (
               <>
@@ -373,7 +383,16 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               )}
               {profile.recentRecitations.slice(0, 5).map((r) => (
                 <div key={r.id} className="pt-2.5 mt-2 border-t border-accent-light/70 flex items-center justify-between gap-2">
-                  <span className="font-semibold text-sm text-ink truncate">{r.rangeDisplay || '—'}</span>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-ink truncate">{r.rangeDisplay || '—'}</div>
+                    {((r.naqarat ?? 0) > 0 || (r.raddat ?? 0) > 0) && (
+                      <div className="text-[11px] text-muted tabular-nums mt-0.5">
+                        {(r.naqarat ?? 0) > 0 ? `نقرات: ${r.naqarat}` : ''}
+                        {(r.naqarat ?? 0) > 0 && (r.raddat ?? 0) > 0 ? ' • ' : ''}
+                        {(r.raddat ?? 0) > 0 ? `ردّات: ${r.raddat}` : ''}
+                      </div>
+                    )}
+                  </div>
                   <span className="text-[11.5px] text-muted shrink-0">
                     {REC_KIND_LABEL[r.kind]} • {prettyIso(r.date)}
                   </span>
@@ -469,6 +488,15 @@ export const StudentProfileScreen: React.FC<StudentProfileScreenProps> = ({
               load();
             }
           }}
+        />
+      )}
+
+      {reportOpen && api && (
+        <DailyReportModal
+          api={api}
+          studentId={studentId}
+          studentName={profile?.student.name || studentName}
+          onClose={() => setReportOpen(false)}
         />
       )}
 

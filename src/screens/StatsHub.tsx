@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Globe, Users } from 'lucide-react';
+import { isTeacherRole } from '../core/appModels';
+import { useAuth } from '../core/auth';
 import { GeneralStatsScreen } from './GeneralStatsScreen';
 import { StatsScreen } from './StatsScreen';
 
@@ -8,6 +10,8 @@ interface StatsHubProps {
 }
 
 export const StatsHub: React.FC<StatsHubProps> = ({ onOpenStudent }) => {
+  const { user } = useAuth();
+  const teacherScoped = isTeacherRole(user);
   const [mode, setMode] = useState<'general' | 'circle'>('general');
 
   return (
@@ -31,7 +35,7 @@ export const StatsHub: React.FC<StatsHubProps> = ({ onOpenStudent }) => {
           }`}
         >
           <Users className="w-4 h-4" />
-          <span>حلقة</span>
+          <span>{teacherScoped ? 'حلقتي' : 'حلقة'}</span>
         </button>
       </div>
 

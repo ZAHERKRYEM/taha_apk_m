@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, CalendarX, Home, MoreHorizontal, Users } from 'lucide-react';
-import { CircleSummary, StudentItem } from '../core/appModels';
+import { BarChart3, CalendarCheck, CalendarX, Home, MoreHorizontal } from 'lucide-react';
+import { CircleSummary, StudentItem, roleScopedLabels } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { RESUME_SYNC_MIN_GAP_MS, SYNC_INTERVAL_MS, getSyncStatus, runPeriodicSync, setSyncOfflineFlag, shouldRunAutoSync } from '../core/sync';
 import { useFeedback } from '../components/Feedback';
 import { OfflineCacheBanner, SlowServerBanner } from '../components/ui';
 import { ThemeModeButton } from '../components/ThemeControls';
 import { HomeScreen } from './HomeScreen';
+import { DailyScreen } from './DailyScreen';
 import { CircleDayScreen } from './CircleDayScreen';
 import { StudentsScreen } from './StudentsScreen';
 import { StudentProfileScreen } from './StudentProfileScreen';
@@ -25,7 +26,7 @@ import { TeachersDailyScreen } from './TeachersDailyScreen';
 import { ViewersScreen } from './ViewersScreen';
 import { DeveloperScreen } from './DeveloperScreen';
 
-type TabKey = 'home' | 'students' | 'absentees' | 'stats' | 'more';
+type TabKey = 'home' | 'daily' | 'absentees' | 'stats' | 'more';
 
 interface TabDef {
   key: TabKey;
@@ -35,31 +36,36 @@ interface TabDef {
 
 type Route =
   | { type: 'circleDay'; circle: CircleSummary; circles: CircleSummary[]; initialDate?: string }
+  | { type: 'students' }
   | { type: 'studentProfile'; studentId: number; studentName: string }
   | { type: 'studentForm'; student: StudentItem | null; circles: CircleSummary[]; fromProfile: boolean }
   | { type: 'more'; dest: MoreDestination };
 
-const TAB_TITLES: Record<TabKey, string> = {
-  home: 'مسجد طه',
-  students: 'الطلاب',
-  absentees: 'الغائبون',
-  stats: 'الإحصاءات',
-  more: 'المزيد',
-};
-
 export const AdminShell: React.FC = () => {
   const { user, api, can, refreshMe } = useAuth();
   const { toast } = useFeedback();
+  const labels = useMemo(() => roleScopedLabels(user), [user]);
+
+  const tabTitles = useMemo<Record<TabKey, string>>(
+    () => ({
+      home: 'مسجد طه',
+      daily: labels.daily,
+      absentees: labels.absentees,
+      stats: labels.stats,
+      more: labels.more,
+    }),
+    [labels],
+  );
 
   const tabs = useMemo<TabDef[]>(() => {
     const list: TabDef[] = [];
-    if (can('circles.read')) list.push({ key: 'home', label: 'الرئيسية', icon: Home });
-    if (can('students.read')) list.push({ key: 'students', label: 'الطلاب', icon: Users });
-    if (can('absentees.read')) list.push({ key: 'absentees', label: 'الغائبون', icon: CalendarX });
-    if (can('stats.read')) list.push({ key: 'stats', label: 'الإحصاءات', icon: BarChart3 });
-    list.push({ key: 'more', label: 'المزيد', icon: MoreHorizontal });
+    if (can('circles.read')) list.push({ key: 'home', label: labels.home, icon: Home });
+    if (can('circles.read')) list.push({ key: 'daily', label: labels.daily, icon: CalendarCheck });
+    if (can('absentees.read')) list.push({ key: 'absentees', label: labels.absentees, icon: CalendarX });
+    if (can('stats.read')) list.push({ key: 'stats', label: labels.stats, icon: BarChart3 });
+    list.push({ key: 'more', label: labels.more, icon: MoreHorizontal });
     return list;
-  }, [can]);
+  }, [can, labels]);
 
   const [activeTab, setActiveTab] = useState<TabKey>(() => tabs[0]?.key ?? 'more');
   const [stack, setStack] = useState<Route[]>([]);
@@ -177,7 +183,11 @@ export const AdminShell: React.FC = () => {
     [pushRoute],
   );
 
-  const selectTab = (key: TabKey) => {
+  const selectTab = (key: TabKey | 'students') => {
+    if (key === 'students') {
+      pushRoute({ type: 'students' });
+      return;
+    }
     setActiveTab(key);
     setStack([]);
   };
@@ -196,6 +206,27 @@ export const AdminShell: React.FC = () => {
             onBack={popRoute}
             onOpenStudent={openStudent}
           />
+        );
+      case 'students':
+        return (
+          <div className="min-h-full">
+            <header className="sticky top-0 z-30 h-14 bg-bg/95 backdrop-blur border-b border-accent-light/70 flex items-center gap-2 px-3">
+              <button
+                type="button"
+                onClick={popRoute}
+                aria-label="رجوع"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-primary-deep hover:bg-bg-alt cursor-pointer"
+              >
+                <span className="text-lg font-bold">→</span>
+              </button>
+              <h1 className="text-[19px] font-bold text-primary-deep truncate">{labels.students}</h1>
+            </header>
+            <StudentsScreen
+              refreshKey={studentsRefreshKey}
+              onOpenStudent={openStudent}
+              onAddStudent={openAddStudent}
+            />
+          </div>
         );
       case 'studentProfile':
         return (
@@ -250,6 +281,27 @@ export const AdminShell: React.FC = () => {
             return <ViewersScreen onBack={popRoute} />;
           case 'accounts':
             return <TeacherAccountsScreen onBack={popRoute} />;
+          case 'students':
+            return (
+              <div className="min-h-full">
+                <header className="sticky top-0 z-30 h-14 bg-bg/95 backdrop-blur border-b border-accent-light/70 flex items-center gap-2 px-3">
+                  <button
+                    type="button"
+                    onClick={popRoute}
+                    aria-label="رجوع"
+                    className="w-10 h-10 rounded-xl flex items-center justify-center text-primary-deep hover:bg-bg-alt cursor-pointer"
+                  >
+                    <span className="text-lg font-bold">→</span>
+                  </button>
+                  <h1 className="text-[19px] font-bold text-primary-deep truncate">{labels.students}</h1>
+                </header>
+                <StudentsScreen
+                  refreshKey={studentsRefreshKey}
+                  onOpenStudent={openStudent}
+                  onAddStudent={openAddStudent}
+                />
+              </div>
+            );
           case 'developer':
             return <DeveloperScreen onBack={popRoute} />;
         }
@@ -260,14 +312,8 @@ export const AdminShell: React.FC = () => {
     switch (activeTab) {
       case 'home':
         return <HomeScreen onOpenCircle={openCircle} onNavigateTab={selectTab} />;
-      case 'students':
-        return (
-          <StudentsScreen
-            refreshKey={studentsRefreshKey}
-            onOpenStudent={openStudent}
-            onAddStudent={openAddStudent}
-          />
-        );
+      case 'daily':
+        return <DailyScreen onOpenCircle={openCircle} />;
       case 'absentees':
         return <AbsenteesScreen onOpenStudent={openStudent} />;
       case 'stats':
@@ -341,7 +387,7 @@ export const AdminShell: React.FC = () => {
                   alt=""
                   className="w-7 h-7 object-contain md:hidden shrink-0"
                 />
-                <h1 className="text-[19px] font-bold text-primary-deep truncate">{TAB_TITLES[activeTab]}</h1>
+                <h1 className="text-[19px] font-bold text-primary-deep truncate">{tabTitles[activeTab]}</h1>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {activeTab === 'home' && user?.name && (

@@ -17,7 +17,7 @@ import {
   UserX,
   Users,
 } from 'lucide-react';
-import { CircleSummary } from '../core/appModels';
+import { CircleSummary, canExportFiles, isTeacherRole, roleScopedLabels } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { computeDashboardMetrics, getFirstActionableCircle, statusBreakdownEntries } from '../core/dashboard';
 import { PendingQueue } from '../core/pendingQueue';
@@ -28,7 +28,7 @@ import { StudentsSheet } from '../models';
 import { useFeedback } from '../components/Feedback';
 import { AppCard, EmptyState, ErrorRetry, LoadingView, SlowServerBanner } from '../components/ui';
 
-type NavTab = 'home' | 'students' | 'absentees' | 'stats' | 'more';
+type NavTab = 'home' | 'daily' | 'students' | 'absentees' | 'stats' | 'more';
 
 interface HomeScreenProps {
   onOpenCircle: (circle: CircleSummary, allCircles: CircleSummary[], initialDate?: string) => void;
@@ -36,8 +36,11 @@ interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigateTab }) => {
-  const { api, can } = useAuth();
+  const { api, user, can } = useAuth();
   const { toast } = useFeedback();
+  const labels = roleScopedLabels(user);
+  const teacherScoped = isTeacherRole(user);
+  const allowExport = canExportFiles(user);
 
   const [selectedDate, setSelectedDate] = useState<Date>(() => today());
   const [circles, setCircles] = useState<CircleSummary[]>([]);
@@ -160,7 +163,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
         <div className="min-w-0">
           <div className="text-[12px] font-bold text-primary-dark">مسجد طه · لوحة المتابعة</div>
           <h1 className="text-[24px] sm:text-[28px] font-bold text-primary-deep leading-tight mt-0.5">
-            نظرة على الحلقات
+            {teacherScoped ? 'نظرة على حلقتي' : 'نظرة على الحلقات'}
           </h1>
           <p className="text-[13px] text-muted mt-0.5">
             ملخص واضح لما سُجّل وما يحتاج إلى مراجعة — {prettyDate(selectedDate)}
@@ -196,7 +199,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
               اليوم
             </button>
           )}
-          {can('circles.read') && (
+          {can('circles.read') && allowExport && (
             <button
               type="button"
               onClick={async () => {
@@ -582,7 +585,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
                     >
                       <span className="inline-flex items-center gap-2">
                         <Users className="w-4 h-4 text-primary-dark" />
-                        <span>دليل الطلاب</span>
+                        <span>{teacherScoped ? 'دليل طلابي' : 'دليل الطلاب'}</span>
                       </span>
                       <ChevronLeft className="w-4 h-4 text-primary-dark shrink-0" />
                     </button>
@@ -608,7 +611,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
                     >
                       <span className="inline-flex items-center gap-2">
                         <BarChart3 className="w-4 h-4 text-primary-dark" />
-                        <span>الإحصاءات والتقارير</span>
+                        <span>{labels.stats} والتقارير</span>
                       </span>
                       <ChevronLeft className="w-4 h-4 text-primary-dark shrink-0" />
                     </button>

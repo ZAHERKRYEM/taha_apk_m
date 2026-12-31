@@ -16,6 +16,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
+import { isTeacherRole, roleScopedLabels } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { formatCacheAgeAr } from '../core/cache';
 import { PendingQueue } from '../core/pendingQueue';
@@ -25,6 +26,7 @@ import { AppCard, SectionTitle, Spinner } from '../components/ui';
 import { ThemeSettingsPanel } from '../components/ThemeControls';
 
 export type MoreDestination =
+  | 'students'
   | 'circles'
   | 'teachers'
   | 'teachers_readonly'
@@ -44,6 +46,8 @@ interface MoreScreenProps {
 export const MoreScreen: React.FC<MoreScreenProps> = ({ onNavigate }) => {
   const { user, api, can, serverUrl, refreshMe, logout } = useAuth();
   const { confirm, toast } = useFeedback();
+  const labels = roleScopedLabels(user);
+  const teacherScoped = isTeacherRole(user);
   const [sync, setSync] = useState<SyncStatus>({ syncing: false, lastSyncAt: null, lastError: null, offline: false });
   const [pendingCount, setPendingCount] = useState(PendingQueue.getCount());
 
@@ -95,11 +99,13 @@ export const MoreScreen: React.FC<MoreScreenProps> = ({ onNavigate }) => {
 
       <SectionTitle text="الصفحات" />
       <div className="space-y-2">
-        {can('circles.manage') && tile(<Users className="w-5 h-5" />, 'إدارة الحلقات', () => onNavigate('circles'))}
+        {can('students.read') &&
+          tile(<Users className="w-5 h-5" />, labels.students, () => onNavigate('students'))}
+        {can('circles.manage') && tile(<Users className="w-5 h-5" />, labels.circlesManage, () => onNavigate('circles'))}
         {can('teachers.read') &&
           tile(
             <UserCheck className="w-5 h-5" />,
-            can('teachers.manage') ? 'إدارة الأساتذة' : 'الأساتذة',
+            can('teachers.manage') ? 'إدارة الأساتذة' : labels.teachers,
             () => onNavigate(can('teachers.manage') ? 'teachers' : 'teachers_readonly'),
           )}
         {can('teachers.attendance') &&
@@ -110,8 +116,12 @@ export const MoreScreen: React.FC<MoreScreenProps> = ({ onNavigate }) => {
             can('courses.manage') ? 'إدارة الدورات' : 'الدورات',
             () => onNavigate(can('courses.manage') ? 'courses' : 'courses_readonly'),
           )}
-        {can('phones.manage') &&
-          tile(<Phone className="w-5 h-5" />, 'أرقام الطلاب وواتساب', () => onNavigate('phones'))}
+        {(can('phones.manage') || can('students.contacts')) &&
+          tile(
+            <Phone className="w-5 h-5" />,
+            teacherScoped ? 'أرقام طلابي والتواصل' : 'أرقام الطلاب وواتساب',
+            () => onNavigate('phones'),
+          )}
         {can('assistant.use') &&
           tile(<Sparkles className="w-5 h-5" />, 'المساعد الإحصائي', () => onNavigate('assistant'))}
         {can('viewers.manage') &&

@@ -215,7 +215,7 @@ export const Modal: React.FC<{
         </div>
         <div className="px-5 py-4 overflow-y-auto flex-1">{children}</div>
         {footer && (
-          <div className="px-5 py-3 border-t border-accent-light/70 bg-bg/50 flex items-center justify-end gap-2 shrink-0">
+          <div className="px-4 sm:px-5 py-3 border-t border-accent-light/70 bg-bg/50 flex flex-wrap items-center justify-end gap-2 shrink-0">
             {footer}
           </div>
         )}

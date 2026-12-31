@@ -3,8 +3,9 @@ import { CheckCircle2, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-r
 import { AbsenteeGroup, AbsenteesDay } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { subscribeSyncCompleted } from '../core/sync';
-import { addDays, errText, isoDate, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
-import { AttStatus, STATUS_COLORS } from '../models';
+import { addDays, errText, isoDate, isOfflineError, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
+import { ATT_STATUS_LABEL, ATT_STATUS_ORDER, AttStatus, STATUS_COLORS } from '../models';
+import { PendingQueue } from '../core/pendingQueue';
 import { useFeedback } from '../components/Feedback';
 import { WhatsappAbsentModal } from '../components/WhatsappAbsentModal';
 import {
@@ -25,10 +26,12 @@ export const AbsenteesScreen: React.FC<AbsenteesScreenProps> = ({ onOpenStudent 
   const { api, can } = useAuth();
   const { toast } = useFeedback();
   const canSendWhatsapp = can('phones.manage');
+  const canEditAttendance = can('attendance.write');
   const [date, setDate] = useState<Date>(() => today());
   const [data, setData] = useState<AbsenteesDay | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<number | null>(null);
   const [waModalTarget, setWaModalTarget] = useState<{ open: true; circle: { id: number; name: string } | null } | null>(null);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const genRef = useRef(0);
@@ -76,6 +79,79 @@ export const AbsenteesScreen: React.FC<AbsenteesScreenProps> = ({ onOpenStudent 
     setDate(next);
   };
 
+  const applyLocalStatusChange = (
+    prev: AbsenteesDay,
+    circleId: number,
+    circleName: string,
+    student: { id: number; name: string; weekAbsences: number; monthAbsences: number },
+    fromStatus: AttStatus,
+    toStatus: AttStatus,
+  ): AbsenteesDay => {
+    const removeFrom = (groups: AbsenteeGroup[]) =>
+      groups
+        .map((g) =>
+          g.circleId === circleId ? { ...g, students: g.students.filter((s) => s.id !== student.id) } : g,
+        )
+        .filter((g) => g.students.length > 0);
+
+    const addTo = (groups: AbsenteeGroup[]) => {
+      const found = groups.find((g) => g.circleId === circleId);
+      if (found) {
+        return groups.map((g) =>
+          g.circleId === circleId ? { ...g, students: [...g.students, student] } : g,
+        );
+      }
+      return [...groups, { circleId, circleName, students: [student] }];
+    };
+
+    let absent = fromStatus === AttStatus.absent ? removeFrom(prev.absent) : prev.absent;
+    let excused = fromStatus === AttStatus.excused ? removeFrom(prev.excused) : prev.excused;
+    let late = fromStatus === AttStatus.late ? removeFrom(prev.late) : prev.late;
+
+    if (toStatus === AttStatus.absent) absent = addTo(absent);
+    else if (toStatus === AttStatus.excused) excused = addTo(excused);
+    else if (toStatus === AttStatus.late) late = addTo(late);
+
+    const countAll = (gs: AbsenteeGroup[]) => gs.reduce((acc, g) => acc + g.students.length, 0);
+    return {
+      ...prev,
+      absent,
+      excused,
+      late,
+      totalAbsent: countAll(absent),
+      totalExcused: countAll(excused),
+      totalLate: countAll(late),
+    };
+  };
+
+  const changeStudentStatus = async (
+    g: AbsenteeGroup,
+    s: { id: number; name: string; weekAbsences: number; monthAbsences: number },
+    fromStatus: AttStatus,
+    toStatus: AttStatus,
+  ) => {
+    if (!api || fromStatus === toStatus || savingId != null) return;
+    const prev = data;
+    setSavingId(s.id);
+    if (prev) {
+      setData(applyLocalStatusChange(prev, g.circleId, g.circleName, s, fromStatus, toStatus));
+    }
+    try {
+      await api.saveAttendance(g.circleId, dateIso, [{ studentId: s.id, status: toStatus }]);
+      toast(`تم تغيير حالة ${s.name} إلى «${ATT_STATUS_LABEL[toStatus]}».`);
+    } catch (e) {
+      if (isOfflineError(e)) {
+        PendingQueue.push(g.circleId, dateIso, s.id, toStatus);
+        toast('لا اتصال — حُفظ التعديل محلياً وسيُرسل تلقائياً.');
+      } else {
+        if (prev) setData(prev);
+        toast(errText(e));
+      }
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const renderSection = (title: string, status: AttStatus, groups: AbsenteeGroup[]) => {
     if (groups.length === 0) return null;
     const c = STATUS_COLORS[status];
@@ -107,17 +183,43 @@ export const AbsenteesScreen: React.FC<AbsenteesScreenProps> = ({ onOpenStudent 
               </div>
               <div className="divide-y divide-accent-light/50">
                 {g.students.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => onOpenStudent(s.id, s.name)}
-                    className="w-full py-2 flex items-center justify-between gap-2 text-right hover:bg-bg/70 rounded px-1 -mx-1 transition-colors cursor-pointer"
-                  >
-                    <span className="text-[14.5px] text-ink truncate">{s.name}</span>
-                    <span className="text-[11.5px] text-muted tabular-nums whitespace-nowrap shrink-0">
-                      أسبوع {s.weekAbsences} • شهر {s.monthAbsences}
-                    </span>
-                  </button>
+                  <div key={s.id} className="py-2 space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenStudent(s.id, s.name)}
+                      className="w-full flex items-center justify-between gap-2 text-right hover:bg-bg/70 rounded px-1 -mx-1 transition-colors cursor-pointer"
+                    >
+                      <span className="text-[14.5px] font-medium text-ink truncate">{s.name}</span>
+                      <span className="text-[11.5px] text-muted tabular-nums whitespace-nowrap shrink-0">
+                        أسبوع {s.weekAbsences} • شهر {s.monthAbsences}
+                      </span>
+                    </button>
+                    {canEditAttendance && (
+                      <div className="grid grid-cols-4 gap-1">
+                        {ATT_STATUS_ORDER.map((st) => {
+                          const selected = st === status;
+                          const sc = STATUS_COLORS[st];
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              disabled={savingId === s.id}
+                              onClick={() => changeStudentStatus(g, s, status, st)}
+                              aria-label={`تغيير حالة ${s.name} إلى ${ATT_STATUS_LABEL[st]}`}
+                              style={
+                                selected
+                                  ? { backgroundColor: sc.main, borderColor: sc.main, color: '#fff' }
+                                  : { backgroundColor: sc.bg, borderColor: `color-mix(in srgb, ${sc.main} 35%, transparent)`, color: sc.main }
+                              }
+                              className="h-8 rounded-lg border text-[11.5px] font-bold transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                            >
+                              {ATT_STATUS_LABEL[st]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             </AppCard>

@@ -27,6 +27,58 @@ export function isManager(user: AppUser | null | undefined): boolean {
   return userCan(user, 'students.manage') && userCan(user, 'circles.manage');
 }
 
+export function isTeacherRole(user: AppUser | null | undefined): boolean {
+  return !!user && (user.role === 'teacher' || user.role === 'teacher_sabr');
+}
+
+/** يمنع حسابات الأساتذة من تصدير أي ملف من التطبيق */
+export function canExportFiles(user: AppUser | null | undefined): boolean {
+  return !!user && !isTeacherRole(user);
+}
+
+export interface RoleScopedLabels {
+  circles: string;
+  circlesManage: string;
+  teachers: string;
+  students: string;
+  stats: string;
+  daily: string;
+  absentees: string;
+  home: string;
+  more: string;
+}
+
+export function roleScopedLabels(user: AppUser | null | undefined): RoleScopedLabels {
+  if (isTeacherRole(user)) {
+    return {
+      circles: 'حلقتي',
+      circlesManage: 'حلقتي',
+      teachers: 'ملفي',
+      students: 'طلابي',
+      stats: 'إحصاءاتي',
+      daily: 'اليومية',
+      absentees: 'الغائبون',
+      home: 'الرئيسية',
+      more: 'المزيد',
+    };
+  }
+  return {
+    circles: 'الحلقات',
+    circlesManage: 'إدارة الحلقات',
+    teachers: 'الأساتذة',
+    students: 'الطلاب',
+    stats: 'الإحصاءات',
+    daily: 'اليومية',
+    absentees: 'الغائبون',
+    home: 'الرئيسية',
+    more: 'المزيد',
+  };
+}
+
+/** قائمة صلات القرابة المعتمدة في الخادم (PHONE_RELATIONS في halaqat/models.py) */
+export const PHONE_RELATIONS = ['والد', 'والدة', 'أخ', 'أخت', 'جد', 'عم', 'خال'] as const;
+export type PhoneRelation = (typeof PHONE_RELATIONS)[number];
+
 const APP_ACCESS_CAPS = [
   'circles.read',
   'students.read',
@@ -109,6 +161,7 @@ export interface PhoneEntry {
   label: string;
   number: string;
   display: string;
+  wa?: string;
 }
 
 export function parsePhoneEntry(j: JsonMap): PhoneEntry {
@@ -118,6 +171,23 @@ export function parsePhoneEntry(j: JsonMap): PhoneEntry {
     label: asStr(j.label),
     number: num,
     display: asStr(j.display) || num,
+    wa: asStr(j.wa) || undefined,
+  };
+}
+
+export interface PhonePreviewResult {
+  token: string;
+  description: string;
+  expiresIn: number;
+  phones: PhoneEntry[];
+}
+
+export function parsePhonePreview(j: JsonMap): PhonePreviewResult {
+  return {
+    token: asStr(j.token),
+    description: asStr(j.description),
+    expiresIn: asInt(j.expires_in, 1800),
+    phones: asArr(j.phones).map(parsePhoneEntry),
   };
 }
 
@@ -387,4 +457,78 @@ export function parseWhatsappAbsentConfirmResult(j: JsonMap): WhatsappAbsentConf
     note: asStr(j.note) || 'بدأ الإرسال في الخلفية؛ سيصل تقرير النتيجة إلى تلغرام.',
   };
 }
+
+// ── تقرير الإنجاز اليومي لطالب ──
+
+export interface DailyReportRecitation {
+  range: string;
+  kind: string;
+  kindDisplay: string;
+  gradeDisplay: string;
+  naqarat: number;
+  raddat: number;
+  partnerName: string;
+  partnerRole: string;
+  notes: string;
+}
+
+export interface DailyReportData {
+  student: {
+    id: number;
+    name: string;
+    circle: string;
+  };
+  date: string;
+  weekday: string;
+  attendance: {
+    status: AttStatus | null;
+    statusDisplay: string;
+  } | null;
+  recitations: DailyReportRecitation[];
+  sabr: { notes: string }[];
+  totals: {
+    pages: number;
+    naqarat: number;
+    raddat: number;
+  };
+}
+
+export function parseDailyReport(j: JsonMap): DailyReportData {
+  const s = (j.student as JsonMap) ?? {};
+  const att = j.attendance && typeof j.attendance === 'object' ? (j.attendance as JsonMap) : null;
+  const tot = (j.totals as JsonMap) ?? {};
+  return {
+    student: {
+      id: asInt(s.id),
+      name: asStr(s.name),
+      circle: asStr(s.circle),
+    },
+    date: asStr(j.date),
+    weekday: asStr(j.weekday),
+    attendance: att
+      ? {
+          status: statusFromValue(asStr(att.status) || null),
+          statusDisplay: asStr(att.status_display),
+        }
+      : null,
+    recitations: asArr(j.recitations).map((r) => ({
+      range: asStr(r.range),
+      kind: asStr(r.kind),
+      kindDisplay: asStr(r.kind_display),
+      gradeDisplay: asStr(r.grade_display),
+      naqarat: asInt(r.naqarat),
+      raddat: asInt(r.raddat),
+      partnerName: asStr(r.partner_name),
+      partnerRole: asStr(r.partner_role),
+      notes: asStr(r.notes),
+    })),
+    sabr: asArr(j.sabr).map((x) => ({ notes: asStr(x.notes) })),
+    totals: {
+      pages: typeof tot.pages === 'number' && Number.isFinite(tot.pages) ? tot.pages : 0,
+      naqarat: asInt(tot.naqarat),
+      raddat: asInt(tot.raddat),
+    },
+  };
+}
+
 

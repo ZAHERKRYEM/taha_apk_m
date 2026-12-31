@@ -11,10 +11,12 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { CircleSummary, StudentItem } from '../core/appModels';
+import { CircleSummary, PHONE_RELATIONS, PhoneEntry, StudentItem, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { errText, isoDate, today } from '../core/util';
 import { useFeedback } from '../components/Feedback';
+import { InlinePhoneEditor } from '../components/InlinePhoneEditor';
+import { CommunicationsHub } from '../components/CommunicationsHub';
 import {
   AppCard,
   EmptyState,
@@ -43,9 +45,13 @@ function safeHttpsHref(raw: string): string | null {
 }
 
 export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const { api } = useAuth();
+  const { api, user, can } = useAuth();
   const { toast } = useFeedback();
-  const [tab, setTab] = useState<'phones' | 'whatsapp'>('phones');
+  const canManageWa = can('phones.manage');
+  const canEditPhones = can('students.edit');
+  const allowExport = canExportFiles(user);
+  const [tab, setTab] = useState<'phones' | 'whatsapp' | 'comms'>('phones');
+  const [relations, setRelations] = useState<string[]>([...PHONE_RELATIONS]);
 
   // Phones tab state
   const [circles, setCircles] = useState<CircleSummary[]>([]);
@@ -78,6 +84,7 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   useEffect(() => {
     if (!api) return;
     api.circles().then(setCircles).catch(() => {});
+    api.phoneRelations().then(setRelations).catch(() => {});
   }, [api]);
 
   const loadAll = useCallback(async () => {
@@ -245,9 +252,11 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     }
   };
 
+  const handlePhonesUpdated = (studentId: number, phones: PhoneEntry[]) => {
+    setStudents((prev) => prev.map((s) => (s.id === studentId ? { ...s, phones } : s)));
+  };
+
   const withPhonesCount = students.filter((s) => s.phones.length > 0).length;
-  const waNumber = (raw: string) => raw.replace(/[^0-9]/g, '');
-  const telNumber = (raw: string) => raw.replace(/[^\d+]/g, '');
 
   const extractMembership = (raw: unknown): 'joined' | 'missing' | 'no_phone' | 'unknown' => {
     if (raw === 'joined' || raw === true) return 'joined';
@@ -317,11 +326,11 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   return (
     <div className="min-h-full">
       <PageHeader
-        title="أرقام الطلاب وواتساب"
+        title={canManageWa ? 'أرقام الطلاب وواتساب' : 'أرقام طلابي والتواصل'}
         subtitle={tab === 'phones' && !loading && !error ? `${withPhonesCount} من ${students.length} لديهم رقم` : undefined}
         onBack={onBack}
         actions={
-          tab === 'phones' ? (
+          tab === 'phones' && allowExport ? (
             <button
               type="button"
               disabled={loading || exporting || students.length === 0}
@@ -331,7 +340,7 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               {exporting ? <Spinner className="w-3.5 h-3.5 border-white/40 border-t-white" /> : <Download className="w-4 h-4" />}
               <span>تصدير CSV</span>
             </button>
-          ) : (
+          ) : tab === 'whatsapp' && canManageWa ? (
             <button
               type="button"
               disabled={waBusy}
@@ -341,34 +350,53 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               {waBusy ? <Spinner className="w-3.5 h-3.5 border-white/40 border-t-white" /> : <RefreshCw className="w-4 h-4" />}
               <span>فحص الكل</span>
             </button>
-          )
+          ) : undefined
         }
       />
 
       <div className="max-w-4xl mx-auto px-4 pt-3 pb-12 space-y-3">
         {/* Segmented tabs */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-bg-alt border border-accent-light">
+        <div className={`grid ${canManageWa ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-xl bg-bg-alt border border-accent-light`}>
           <button
             type="button"
             onClick={() => setTab('phones')}
-            className={`min-h-[38px] rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+            className={`min-h-[38px] rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
               tab === 'phones' ? 'bg-white text-primary-deep font-bold shadow-sm' : 'text-muted hover:text-ink'
             }`}
           >
             أرقام الطلاب
           </button>
+          {canManageWa && (
+            <button
+              type="button"
+              onClick={() => setTab('whatsapp')}
+              className={`min-h-[38px] rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                tab === 'whatsapp' ? 'bg-white text-primary-deep font-bold shadow-sm' : 'text-muted hover:text-ink'
+              }`}
+            >
+              مجموعات واتساب
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setTab('whatsapp')}
-            className={`min-h-[38px] rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-              tab === 'whatsapp' ? 'bg-white text-primary-deep font-bold shadow-sm' : 'text-muted hover:text-ink'
+            onClick={() => setTab('comms')}
+            className={`min-h-[38px] rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              tab === 'comms' ? 'bg-white text-primary-deep font-bold shadow-sm' : 'text-muted hover:text-ink'
             }`}
           >
-            مجموعات واتساب
+            التواصل
           </button>
         </div>
 
-        {tab === 'phones' ? (
+        {tab === 'comms' && api ? (
+          <CommunicationsHub
+            api={api}
+            circles={circles}
+            students={students}
+            canSendAbsent={canManageWa}
+            onSentAbsent={(queued) => toast(`بدأ إرسال رسائل الغياب (${queued} مستلم).`)}
+          />
+        ) : tab === 'phones' ? (
           <>
             <div className="relative">
               <Search className="w-4.5 h-4.5 text-muted absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -443,37 +471,14 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                         <span className="px-2 py-0.5 rounded-full bg-bg-alt text-[11px] text-muted shrink-0">بلا رقم</span>
                       )}
                     </div>
-                    {s.phones.length > 0 && (
-                      <div className="divide-y divide-accent-light/60 border-t border-accent-light/60 pt-1">
-                        {s.phones.map((ph) => (
-                          <div key={`${ph.key}-${ph.number}`} className="flex items-center gap-2 py-1.5">
-                            <div className="flex-1 min-w-0">
-                              {ph.label && <div className="text-[11px] text-muted">{ph.label}</div>}
-                              <div dir="ltr" className="text-sm font-semibold text-ink text-right tabular-nums">
-                                {ph.display}
-                              </div>
-                            </div>
-                            <a
-                              href={`tel:${telNumber(ph.number)}`}
-                              className="w-9 h-9 rounded-lg flex items-center justify-center text-success hover:bg-success-bg transition-colors"
-                              title="اتصال"
-                              aria-label={`اتصال بـ ${s.name}`}
-                            >
-                              <Phone className="w-4 h-4" />
-                            </a>
-                            <a
-                              href={`https://wa.me/${waNumber(ph.number)}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="w-9 h-9 rounded-lg flex items-center justify-center text-success hover:bg-success-bg transition-colors"
-                              title="واتساب"
-                              aria-label={`واتساب ${s.name}`}
-                            >
-                              <MessageCircle className="w-4 h-4" />
-                            </a>
-                          </div>
-                        ))}
-                      </div>
+                    {api && (
+                      <InlinePhoneEditor
+                        api={api}
+                        student={s}
+                        relations={relations}
+                        canEdit={canEditPhones}
+                        onUpdated={handlePhonesUpdated}
+                      />
                     )}
                   </AppCard>
                 ))}
