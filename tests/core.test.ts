@@ -483,3 +483,65 @@ test('tinyAsr microphone error messages and MIME fallback', () => {
   assert.equal(pickSupportedAudioMimeType(), undefined);
 });
 
+import { hasNativeFileBridge, sanitizePngFilename, savePngReport, sharePngReport } from '../src/core/nativeFiles';
+
+test('nativeFiles sanitizes filenames and delegates save/share to TahaFiles bridge', async () => {
+  assert.equal(sanitizePngFilename('../my report?.png'), '__my_report_.png');
+  assert.equal(sanitizePngFilename('daily-101'), 'daily-101.png');
+
+  const g = globalThis as unknown as {
+    window?: { TahaFiles?: { savePng?: (b: string, n: string) => string; sharePng?: (b: string, n: string, t: string) => string } };
+  };
+  const origWindow = g.window;
+  const origFileReader = globalThis.FileReader;
+
+  class MockFileReader {
+    result: string | null = null;
+    onloadend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    readAsDataURL() {
+      this.result = 'data:image/png;base64,iVBORw0KGgo=';
+      this.onloadend?.();
+    }
+  }
+  globalThis.FileReader = MockFileReader as unknown as typeof FileReader;
+
+  let savedName = '';
+  let sharedArgs: [string, string, string] | null = null;
+  g.window = {
+    TahaFiles: {
+      savePng: (_b64, name) => {
+        savedName = name;
+        return JSON.stringify({ ok: true, location: `Pictures/MasjidTaha/${name}` });
+      },
+      sharePng: (b64, name, text) => {
+        sharedArgs = [b64, name, text];
+        return JSON.stringify({ ok: true });
+      },
+    },
+  };
+
+  try {
+    assert.equal(hasNativeFileBridge(), true);
+    const fakeBlob = new Blob(['png'], { type: 'image/png' });
+    const saveRes = await savePngReport(fakeBlob, 'report-101-2026-12-30');
+    assert.equal(saveRes.ok, true);
+    assert.equal(saveRes.ok && saveRes.method, 'native');
+    assert.equal(savedName, 'report-101-2026-12-30.png');
+
+    const shareRes = await sharePngReport(fakeBlob, 'report-101.png', 'تقرير', 'ملخص التقرير');
+    assert.equal(shareRes.ok, true);
+    assert.equal(shareRes.ok && shareRes.method, 'native');
+    assert.deepEqual(sharedArgs, ['iVBORw0KGgo=', 'report-101.png', 'ملخص التقرير']);
+
+    g.window.TahaFiles!.savePng = () => JSON.stringify({ ok: false, error: 'تعذّر الحفظ' });
+    const failRes = await savePngReport(fakeBlob, 'r.png');
+    assert.equal(failRes.ok, false);
+    assert.equal(!failRes.ok && failRes.message, 'تعذّر الحفظ');
+  } finally {
+    g.window = origWindow;
+    globalThis.FileReader = origFileReader;
+  }
+});
+
+

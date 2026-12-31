@@ -1,20 +1,39 @@
 package com.masjidtaha.taha_teacher_app;
 
+import android.Manifest;
+import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.util.Locale;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
@@ -22,6 +41,7 @@ public class MainActivity extends BridgeActivity {
     private static final String KEY_BG = "bg_hex";
     private static final String KEY_LIGHT = "is_light";
     private static final String DEFAULT_BG_HEX = "#FAF7F2";
+    private static final int REQ_STORAGE_LEGACY = 1042;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -31,14 +51,15 @@ public class MainActivity extends BridgeActivity {
         final boolean savedLight = prefs.getBoolean(KEY_LIGHT, true);
         applySystemBars(savedBg, savedLight);
         applySystemBarInsets();
-        registerThemeBridge();
+        registerBridges();
     }
 
-    private void registerThemeBridge() {
+    private void registerBridges() {
         if (this.bridge == null) return;
         final WebView webView = this.bridge.getWebView();
         if (webView == null) return;
         webView.addJavascriptInterface(new ThemeBridge(), "TahaTheme");
+        webView.addJavascriptInterface(new FilesBridge(), "TahaFiles");
     }
 
     private void applySystemBarInsets() {
@@ -96,6 +117,43 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private static String sanitizePngName(String filename) {
+        String base = filename == null ? "" : filename.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        base = base.replace("..", "_");
+        if (base.isEmpty() || base.equals(".")) {
+            base = "report-" + System.currentTimeMillis() + ".png";
+        }
+        if (!base.toLowerCase(Locale.ROOT).endsWith(".png")) {
+            base = base + ".png";
+        }
+        return base;
+    }
+
+    private static byte[] decodeBase64Png(String base64Data) {
+        if (base64Data == null || base64Data.isEmpty()) {
+            throw new IllegalArgumentException("Empty image data");
+        }
+        String clean = base64Data;
+        final int comma = clean.indexOf(',');
+        if (comma >= 0) {
+            clean = clean.substring(comma + 1);
+        }
+        return Base64.decode(clean, Base64.DEFAULT);
+    }
+
+    private static String jsonResult(boolean ok, String key, String value) {
+        try {
+            final JSONObject obj = new JSONObject();
+            obj.put("ok", ok);
+            if (key != null && value != null) {
+                obj.put(key, value);
+            }
+            return obj.toString();
+        } catch (Exception e) {
+            return ok ? "{\"ok\":true}" : "{\"ok\":false}";
+        }
+    }
+
     private final class ThemeBridge {
         @JavascriptInterface
         public void setSystemBars(String bgHex, boolean isLight) {
@@ -108,6 +166,138 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> applySystemBars(bgHex, isLight));
         }
     }
+
+    private final class FilesBridge {
+        @JavascriptInterface
+        public String savePng(String base64Data, String filename) {
+            final String safeName = sanitizePngName(filename);
+            final byte[] bytes;
+            try {
+                bytes = decodeBase64Png(base64Data);
+            } catch (Exception e) {
+                return jsonResult(false, "error", "تعذّرت قراءة بيانات الصورة.");
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                final ContentResolver resolver = getContentResolver();
+                final ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MasjidTaha");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+
+                Uri uri = null;
+                try {
+                    uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        return jsonResult(false, "error", "تعذّر إنشاء ملف الصورة في المعرض.");
+                    }
+                    try (OutputStream out = resolver.openOutputStream(uri)) {
+                        if (out == null) {
+                            resolver.delete(uri, null, null);
+                            return jsonResult(false, "error", "تعذّر فتح ملف الصورة للحفظ.");
+                        }
+                        out.write(bytes);
+                        out.flush();
+                    }
+                    values.clear();
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                    resolver.update(uri, values, null, null);
+                    return jsonResult(true, "location", "Pictures/MasjidTaha/" + safeName);
+                } catch (Exception e) {
+                    if (uri != null) {
+                        try {
+                            resolver.delete(uri, null, null);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    return jsonResult(false, "error", "تعذّر حفظ الصورة في المعرض.");
+                }
+            } else {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                            REQ_STORAGE_LEGACY
+                    );
+                    return jsonResult(false, "error", "امنح صلاحية التخزين ثم اضغط حفظ مرة أخرى.");
+                }
+                try {
+                    final File dir = new File(
+                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                            "MasjidTaha"
+                    );
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        return jsonResult(false, "error", "تعذّر إنشاء مجلد الصور.");
+                    }
+                    final File outFile = new File(dir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    MediaScannerConnection.scanFile(
+                            MainActivity.this,
+                            new String[]{outFile.getAbsolutePath()},
+                            new String[]{"image/png"},
+                            null
+                    );
+                    return jsonResult(true, "location", "Pictures/MasjidTaha/" + safeName);
+                } catch (Exception e) {
+                    return jsonResult(false, "error", "تعذّر حفظ الصورة في المعرض.");
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public String sharePng(String base64Data, String filename, String text) {
+            final String safeName = sanitizePngName(filename);
+            final byte[] bytes;
+            try {
+                bytes = decodeBase64Png(base64Data);
+            } catch (Exception e) {
+                return jsonResult(false, "error", "تعذّرت قراءة بيانات الصورة.");
+            }
+
+            try {
+                final File dir = new File(getCacheDir(), "reports");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    return jsonResult(false, "error", "تعذّر تجهيز ملف المشاركة.");
+                }
+                final File outFile = new File(dir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                final Uri contentUri = FileProvider.getUriForFile(
+                        MainActivity.this,
+                        getPackageName() + ".fileprovider",
+                        outFile
+                );
+
+                final Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType("image/png");
+                shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                if (text != null && !text.isEmpty()) {
+                    shareIntent.putExtra(Intent.EXTRA_TEXT, text);
+                }
+                shareIntent.setClipData(ClipData.newRawUri(safeName, contentUri));
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                final Intent chooser = Intent.createChooser(shareIntent, "مشاركة التقرير اليومي");
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                runOnUiThread(() -> {
+                    try {
+                        startActivity(chooser);
+                    } catch (Exception ignored) {
+                    }
+                });
+                return jsonResult(true, null, null);
+            } catch (Exception e) {
+                return jsonResult(false, "error", "تعذّر فتح نافذة المشاركة.");
+            }
+        }
+    }
 }
-
-

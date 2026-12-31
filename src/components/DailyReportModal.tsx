@@ -4,6 +4,7 @@ import type { AdminApi } from '../core/api';
 import { DailyReportData, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { formatDailyReportText, renderDailyReportPng } from '../core/dailyReport';
+import { savePngReport, sharePngReport } from '../core/nativeFiles';
 import { errText, isoDate, today } from '../core/util';
 import { useFeedback } from './Feedback';
 import { ErrorRetry, Modal, Spinner, inputClass } from './ui';
@@ -34,6 +35,8 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [sharing, setSharing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -69,42 +72,34 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
 
   const filename = `report-${studentId}-${date}.png`;
 
-  const handleDownload = () => {
-    if (!blob || !allowDownload) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    toast('تم حفظ صورة التقرير اليومي.');
+  const handleDownload = async () => {
+    if (!blob || !allowDownload || saving) return;
+    setSaving(true);
+    try {
+      const outcome = await savePngReport(blob, filename);
+      toast(outcome.message);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleShare = async () => {
-    if (!blob || !report) return;
+    if (!blob || !report || sharing) return;
+    setSharing(true);
     try {
-      const file = new File([blob], filename, { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          title: `تقرير ${studentName} — ${date}`,
-          text: formatDailyReportText(report),
-          files: [file],
-        });
-        return;
+      const outcome = await sharePngReport(
+        blob,
+        filename,
+        `تقرير ${studentName} — ${date}`,
+        formatDailyReportText(report),
+      );
+      if (outcome.ok && outcome.message) {
+        toast(outcome.message);
+      } else if (!outcome.ok && !outcome.cancelled && outcome.message) {
+        toast(outcome.message);
       }
-      if (navigator.share) {
-        await navigator.share({
-          title: `تقرير ${studentName} — ${date}`,
-          text: formatDailyReportText(report),
-        });
-        return;
-      }
-      await navigator.clipboard?.writeText(formatDailyReportText(report));
-      toast('تم نسخ ملخص التقرير النصي.');
-    } catch {
-      // user cancelled share sheet
+    } finally {
+      setSharing(false);
     }
   };
 
@@ -145,20 +140,22 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
           {blob && (
             <button
               type="button"
+              disabled={sharing}
               onClick={handleShare}
-              className="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-success text-white hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-success text-white hover:opacity-90 disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Share2 className="w-4 h-4 shrink-0" />
+              {sharing ? <Spinner className="w-4 h-4 border-white/40 border-t-white" /> : <Share2 className="w-4 h-4 shrink-0" />}
               <span>مشاركة</span>
             </button>
           )}
           {blob && allowDownload && (
             <button
               type="button"
+              disabled={saving}
               onClick={handleDownload}
-              className="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-primary text-white hover:bg-primary-dark inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-primary text-white hover:bg-primary-dark disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Download className="w-4 h-4 shrink-0" />
+              {saving ? <Spinner className="w-4 h-4 border-white/40 border-t-white" /> : <Download className="w-4 h-4 shrink-0" />}
               <span>حفظ PNG</span>
             </button>
           )}
