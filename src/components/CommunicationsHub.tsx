@@ -3,8 +3,10 @@ import { Calendar, CheckCircle2, FileText, Info, MessageCircle, Search, Send, Us
 import type { AdminApi } from '../core/api';
 import { CircleSummary, StudentItem } from '../core/appModels';
 import {
+  DEFAULT_REPORT_SECTIONS,
   REPORT_PERIOD_LABELS,
   ReportPeriod,
+  ReportSections,
   computeReportRange,
   fetchPeriodReport,
   formatDailyReportText,
@@ -16,6 +18,7 @@ import { useFeedback } from './Feedback';
 import { AppCard, EmptyState, SectionTitle, Spinner, inputClass } from './ui';
 import { DailyReportModal } from './DailyReportModal';
 import { BatchReportsModal } from './BatchReportsModal';
+import { ReportSectionsCheckboxes } from './ReportSectionsCheckboxes';
 import { WhatsappAbsentModal } from './WhatsappAbsentModal';
 
 interface CommunicationsHubProps {
@@ -42,6 +45,7 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
   const { toast } = useFeedback();
   const [date, setDate] = useState(() => isoDate(today()));
   const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('daily');
+  const [reportSections, setReportSections] = useState<ReportSections>(DEFAULT_REPORT_SECTIONS);
   const [circleFilter, setCircleFilter] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [mode, setMode] = useState<'absentees' | 'custom' | 'reports'>(canSendAbsent ? 'absentees' : 'reports');
@@ -99,14 +103,20 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
     return `https://wa.me/${num}?text=${encodeURIComponent(formatForStudent(s))}`;
   };
 
+  const hasAnySection = reportSections.attendance || reportSections.recitations || reportSections.sabr;
+
   const handleQuickSendToParent = async (s: StudentItem) => {
     const phone = s.phones[0]?.number;
     if (!phone || quickSendingId != null) return;
+    if (!hasAnySection) {
+      toast('اختر قسماً واحداً على الأقل لإنتاج التقرير.');
+      return;
+    }
     setQuickSendingId(s.id);
     try {
       const data = await fetchPeriodReport(api, s.id, date, reportPeriod);
-      const blob = await renderDailyReportPng(data);
-      const text = formatDailyReportText(data);
+      const blob = await renderDailyReportPng(data, reportSections);
+      const text = formatDailyReportText(data, reportSections);
       const filename = `report-${reportPeriod}-${s.id}-${date}.png`;
       const outcome = await sharePngToParentWhatsapp(blob, filename, phone, text);
       if (outcome.ok && outcome.message) toast(outcome.message);
@@ -385,9 +395,10 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
                 </button>
               ))}
             </div>
+            <ReportSectionsCheckboxes value={reportSections} onChange={setReportSections} />
             <button
               type="button"
-              disabled={studentsWithPhoneCount === 0}
+              disabled={studentsWithPhoneCount === 0 || !hasAnySection}
               onClick={() => setBatchOpen(true)}
               className="w-full min-h-[42px] rounded-xl bg-success hover:opacity-90 disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-opacity cursor-pointer"
             >
@@ -489,6 +500,7 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
           studentPhones={reportStudent.phones}
           initialDate={date}
           initialPeriod={reportPeriod}
+          initialSections={reportSections}
           onClose={() => setReportStudent(null)}
         />
       )}
@@ -499,6 +511,8 @@ export const CommunicationsHub: React.FC<CommunicationsHubProps> = ({
           students={filteredStudents}
           date={date}
           period={reportPeriod}
+          sections={reportSections}
+          onSectionsChange={setReportSections}
           onPeriodChange={setReportPeriod}
           onClose={() => setBatchOpen(false)}
         />

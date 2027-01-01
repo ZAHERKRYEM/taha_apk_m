@@ -160,3 +160,66 @@ export function computeStudentInvite(opts: {
     reasonIfDisabled,
   };
 }
+
+export interface JoinedPhoneInfo {
+  phone: string;
+  display: string;
+  label: string;
+}
+
+function phoneTailDigits(raw: string): string {
+  const digits = (raw || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  return digits.length > 9 ? digits.slice(-9) : digits;
+}
+
+export function extractJoinedPhoneInfo(
+  rawGroupField: unknown,
+  row: JsonMap,
+  scope: 'circle' | 'general',
+  student?: StudentItem | null,
+): JoinedPhoneInfo | null {
+  const obj = rawGroupField && typeof rawGroupField === 'object' ? (rawGroupField as JsonMap) : null;
+  const candidatePhone = String(
+    obj?.phone ??
+      obj?.number ??
+      obj?.matched_phone ??
+      obj?.joined_phone ??
+      (scope === 'circle'
+        ? row.circle_phone ?? row.circle_joined_phone ?? row.circle_matched_phone
+        : row.general_phone ?? row.general_joined_phone ?? row.general_matched_phone) ??
+      row.matched_phone ??
+      row.joined_phone ??
+      '',
+  ).trim();
+  const candidateLabel = String(
+    obj?.label ??
+      obj?.relation ??
+      obj?.phone_label ??
+      (scope === 'circle' ? row.circle_label ?? row.circle_relation : row.general_label ?? row.general_relation) ??
+      row.matched_label ??
+      row.phone_label ??
+      '',
+  ).trim();
+
+  if (!candidatePhone && !candidateLabel) {
+    return null;
+  }
+
+  let matchedEntry = null;
+  if (candidatePhone && student?.phones?.length) {
+    const targetTail = phoneTailDigits(candidatePhone);
+    matchedEntry =
+      student.phones.find((p) => {
+        const pt = phoneTailDigits(p.number || p.display);
+        return pt && targetTail && pt === targetTail;
+      }) ?? null;
+  }
+
+  return {
+    phone: matchedEntry?.number || candidatePhone,
+    display: matchedEntry?.display || matchedEntry?.number || candidatePhone,
+    label: candidateLabel || matchedEntry?.label || '',
+  };
+}
+

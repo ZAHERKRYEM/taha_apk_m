@@ -3,9 +3,11 @@ import { CheckCircle2, Info, MessageCircle, Play, RefreshCw } from 'lucide-react
 import type { AdminApi } from '../core/api';
 import type { StudentItem } from '../core/appModels';
 import {
+  DEFAULT_REPORT_SECTIONS,
   PeriodReportData,
   REPORT_PERIOD_LABELS,
   ReportPeriod,
+  ReportSections,
   computeReportRange,
   fetchPeriodReport,
   formatDailyReportText,
@@ -14,6 +16,7 @@ import {
 import { sharePngToParentWhatsapp } from '../core/nativeFiles';
 import { errText } from '../core/util';
 import { useFeedback } from './Feedback';
+import { ReportSectionsCheckboxes } from './ReportSectionsCheckboxes';
 import { Modal, Spinner } from './ui';
 
 interface BatchReportsModalProps {
@@ -21,6 +24,8 @@ interface BatchReportsModalProps {
   students: StudentItem[];
   date: string;
   period: ReportPeriod;
+  sections?: ReportSections;
+  onSectionsChange?: (s: ReportSections) => void;
   onPeriodChange: (p: ReportPeriod) => void;
   onClose: () => void;
 }
@@ -30,10 +35,16 @@ export const BatchReportsModal: React.FC<BatchReportsModalProps> = ({
   students,
   date,
   period,
+  sections: propSections,
+  onSectionsChange,
   onPeriodChange,
   onClose,
 }) => {
   const { toast } = useFeedback();
+  const [localSections, setLocalSections] = useState<ReportSections>(propSections ?? DEFAULT_REPORT_SECTIONS);
+  const sections = propSections ?? localSections;
+  const setSections = onSectionsChange ?? setLocalSections;
+  const hasAnySection = sections.attendance || sections.recitations || sections.sabr;
   const [cache, setCache] = useState<Record<string, PeriodReportData>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sentKeys, setSentKeys] = useState<string[]>([]);
@@ -90,12 +101,16 @@ export const BatchReportsModal: React.FC<BatchReportsModalProps> = ({
   const sendStudent = async (s: StudentItem) => {
     const phone = s.phones[0]?.number;
     if (!phone || busyId != null) return;
+    if (!hasAnySection) {
+      toast('اختر قسماً واحداً على الأقل لإنتاج التقرير.');
+      return;
+    }
     const key = cacheKey(s.id);
     setBusyId(s.id);
     try {
       const data = await ensureReport(s);
-      const blob = await renderDailyReportPng(data);
-      const text = formatDailyReportText(data);
+      const blob = await renderDailyReportPng(data, sections);
+      const text = formatDailyReportText(data, sections);
       const filename = `report-${period}-${s.id}-${date}.png`;
       const outcome = await sharePngToParentWhatsapp(blob, filename, phone, text);
       if (outcome.ok) {
@@ -149,7 +164,7 @@ export const BatchReportsModal: React.FC<BatchReportsModalProps> = ({
             {remaining.length > 0 && (
               <button
                 type="button"
-                disabled={busyId != null}
+                disabled={busyId != null || !hasAnySection}
                 onClick={() => sendStudent(remaining[0])}
                 className="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold bg-success text-white hover:opacity-90 disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
               >
@@ -182,6 +197,12 @@ export const BatchReportsModal: React.FC<BatchReportsModalProps> = ({
             </button>
           ))}
         </div>
+
+        <ReportSectionsCheckboxes
+          value={sections}
+          onChange={setSections}
+          disabled={preparingAll || busyId != null}
+        />
 
         <div className="rounded-xl bg-bg-alt border border-accent-light px-3 py-2.5 flex items-start gap-2 text-xs text-muted leading-relaxed">
           <Info className="w-4 h-4 text-primary-dark shrink-0 mt-0.5" />
@@ -238,7 +259,7 @@ export const BatchReportsModal: React.FC<BatchReportsModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={busyId != null}
+                    disabled={busyId != null || !hasAnySection}
                     onClick={() => sendStudent(s)}
                     className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${
                       sent ? 'bg-success-bg text-success' : 'bg-success text-white hover:opacity-90'

@@ -588,7 +588,10 @@ export class AdminApi {
     try {
       const body = await this.get('phone-relations/');
       const rels = Array.isArray(body.relations) ? body.relations.map(String).filter(Boolean) : [];
-      return rels.length > 0 ? rels : [...PHONE_RELATIONS];
+      if (rels.length === 0) return [...PHONE_RELATIONS];
+      const merged = [...rels];
+      if (!merged.includes('الطالب نفسه')) merged.push('الطالب نفسه');
+      return merged;
     } catch {
       return [...PHONE_RELATIONS];
     }

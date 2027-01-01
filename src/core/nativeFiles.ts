@@ -2,6 +2,7 @@
 
 interface NativeFilesBridge {
   savePng?: (base64Data: string, filename: string) => string;
+  saveTextFile?: (base64Data: string, filename: string, mimeType: string) => string;
   sharePng?: (base64Data: string, filename: string, text: string) => string;
   sharePngToPhone?: (base64Data: string, filename: string, phone: string, text: string) => string;
 }
@@ -241,4 +242,60 @@ export async function sharePngToParentWhatsapp(
   }
   return { ok: false, message: 'تعذّر فتح واتساب على هذا الجهاز.' };
 }
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+export async function saveVcfFile(content: string, filename: string): Promise<SavePngOutcome> {
+  const cleanName = filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.\.+/g, '_');
+  const safeName = cleanName.toLowerCase().endsWith('.vcf') ? cleanName : `${cleanName || `contacts-${Date.now()}`}.vcf`;
+  const bridge = getNativeFilesBridge();
+
+  if (bridge && typeof bridge.saveTextFile === 'function') {
+    try {
+      const b64 = utf8ToBase64(content);
+      const res = parseBridgeResult(bridge.saveTextFile(b64, safeName, 'text/vcard'));
+      if (res.ok) {
+        return {
+          ok: true,
+          method: 'native',
+          message: 'تم حفظ ملف جهات الاتصال (VCF) في التنزيلات (MasjidTaha).',
+        };
+      }
+      return {
+        ok: false,
+        message: res.error || 'تعذّر حفظ ملف VCF في التنزيلات.',
+      };
+    } catch {
+      return { ok: false, message: 'تعذّر حفظ ملف VCF في التنزيلات.' };
+    }
+  }
+
+  try {
+    const blob = new Blob([content], { type: 'text/vcard;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeName;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 2500);
+    return {
+      ok: true,
+      method: 'browser',
+      message: 'تم تصدير ملف جهات الاتصال (VCF).',
+    };
+  } catch {
+    return { ok: false, message: 'تعذّر تنزيل ملف VCF على هذا الجهاز.' };
+  }
+}
+
 

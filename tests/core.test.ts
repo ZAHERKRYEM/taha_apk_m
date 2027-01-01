@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 
 // Minimal localStorage/window shim for testing PendingQueue & AdminApi in Node
 const store = new Map<string, string>();
+const mockLocalStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => { store.set(k, v); },
+  removeItem: (k: string) => { store.delete(k); },
+};
+(globalThis as Record<string, unknown>).localStorage = mockLocalStorage;
 (globalThis as Record<string, unknown>).window = {
-  localStorage: {
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => { store.set(k, v); },
-    removeItem: (k: string) => { store.delete(k); },
-  },
+  localStorage: mockLocalStorage,
   setTimeout: globalThis.setTimeout.bind(globalThis),
   clearTimeout: globalThis.clearTimeout.bind(globalThis),
 };
@@ -430,7 +432,7 @@ test('teacher scoping, export restrictions, phone relations, naqarat/raddat, and
   assert.equal(aLabels.teachers, 'الأساتذة');
   assert.equal(aLabels.circles, 'الحلقات');
 
-  assert.deepEqual([...PHONE_RELATIONS], ['والد', 'والدة', 'أخ', 'أخت', 'جد', 'عم', 'خال']);
+  assert.deepEqual([...PHONE_RELATIONS], ['والد', 'والدة', 'أخ', 'أخت', 'جد', 'عم', 'خال', 'الطالب نفسه']);
 
   const rec = parseRecitationEntry({ id: 9, kind: 'review', naqarat: 3, raddat: 1, partner_id: 5, partner_name: 'علي' });
   assert.equal(rec.naqarat, 3);
@@ -566,7 +568,7 @@ test('period reports compute daily/weekly/monthly ranges and aggregate real reco
   const monthly = computeReportRange('2026-11-15', 'monthly');
   assert.equal(monthly.from, '2026-11-01');
   assert.equal(monthly.to, '2026-11-30');
-  assert.match(monthly.badgeText, /نوفمبر 2026/);
+  assert.match(monthly.badgeText, /تشرين الثاني 2026/);
 
   const report = aggregatePeriodReport({
     period: 'weekly',
@@ -747,6 +749,147 @@ test('waInvites builds targeted invite links only for missing groups', () => {
   assert.equal(noPhone.waHref, null);
   assert.equal(noPhone.reasonIfDisabled, 'بلا رقم هاتف');
 });
+
+import { prettyIso } from '../src/core/util';
+import { buildStudentVcards, escapeVcfValue } from '../src/core/vcf';
+import { InternalNotesStore } from '../src/core/internalNotes';
+import { extractJoinedPhoneInfo } from '../src/core/waInvites';
+
+test('Levantine Arabic month names appear in prettyIso and monthly ranges', () => {
+  assert.match(prettyIso('2026-01-15'), /كانون الثاني/);
+  assert.match(prettyIso('2026-02-10'), /شباط/);
+  assert.match(prettyIso('2026-12-30'), /كانون الأول/);
+  assert.match(computeReportRange('2026-01-20', 'monthly').badgeText, /كانون الثاني 2026/);
+});
+
+test('buildStudentVcards produces valid vCard 3.0 entries with escaped values', () => {
+  assert.equal(escapeVcfValue('أحمد; علي, محمد\nسطر'), 'أحمد\\; علي\\, محمد\\nسطر');
+  const vcf = buildStudentVcards([
+    {
+      id: 1,
+      name: 'أحمد العلي',
+      notes: '',
+      circleId: 2,
+      circleName: 'حلقة نافع',
+      age: 12,
+      phones: [
+        { key: 'primary', label: 'والد', number: '+963991112233', display: '0991112233' },
+        { key: 'alt1', label: 'الطالب نفسه', number: '0994445566', display: '0994445566' },
+      ],
+    },
+    {
+      id: 2,
+      name: 'بلا أرقام',
+      notes: '',
+      circleId: 2,
+      circleName: 'حلقة نافع',
+      age: 10,
+      phones: [],
+    },
+  ]);
+  assert.match(vcf, /BEGIN:VCARD/);
+  assert.match(vcf, /VERSION:3\.0/);
+  assert.match(vcf, /FN:أحمد العلي \(حلقة نافع\)/);
+  assert.match(vcf, /TEL;TYPE=CELL,PREF:\+963991112233/);
+  assert.match(vcf, /TEL;TYPE=CELL:0994445566/);
+  assert.match(vcf, /X-ABLabel:والد/);
+  assert.match(vcf, /X-ABLabel:الطالب نفسه/);
+  assert.equal(vcf.includes('بلا أرقام'), false);
+});
+
+test('formatDailyReportText respects ReportSections checkboxes', () => {
+  const sample = parseDailyReport({
+    student: { id: 10, name: 'عمر', circle: 'حلقة أبي' },
+    date: '2026-12-30',
+    weekday: 'الأربعاء',
+    attendance: { status: 'present', status_display: 'حاضر' },
+    recitations: [
+      { range: 'الملك (1)', kind: 'new', kind_display: 'حفظ', grade_display: 'ممتاز', naqarat: 1, raddat: 0, partner_name: '', partner_role: '', notes: '' },
+    ],
+    sabr: [{ notes: 'جزء عم' }],
+    totals: { pages: 1, naqarat: 1, raddat: 0 },
+  });
+
+  const attOnly = formatPeriodText(sample, { attendance: true, recitations: false, sabr: false });
+  assert.match(attOnly, /الحضور:/);
+  assert.equal(attOnly.includes('التسميع والسرد'), false);
+  assert.equal(attOnly.includes('المحفوظات والسبر'), false);
+
+  const attAndRec = formatPeriodText(sample, { attendance: true, recitations: true, sabr: false });
+  assert.match(attAndRec, /الحضور:/);
+  assert.match(attAndRec, /التسميع والسرد/);
+  assert.equal(attAndRec.includes('المحفوظات والسبر'), false);
+});
+
+test('InternalNotesStore persists, filters by student/circle, and removes notes', () => {
+  store.clear();
+  const n1 = InternalNotesStore.add({
+    circleId: 1,
+    circleName: 'حلقة نافع',
+    studentId: 10,
+    studentName: 'أحمد',
+    date: '2026-12-30',
+    text: 'متابعة الحفظ',
+    authorName: 'الأستاذ سامر',
+    authorRole: 'أستاذ',
+  });
+  InternalNotesStore.add({
+    circleId: 2,
+    circleName: 'حلقة حفص',
+    studentId: 20,
+    studentName: 'بلال',
+    date: '2026-12-30',
+    text: 'غياب متكرر',
+    authorName: 'الإدارة',
+    authorRole: 'مدير',
+  });
+
+  assert.equal(InternalNotesStore.list().length, 2);
+  assert.equal(InternalNotesStore.list([1]).length, 1);
+  assert.equal(InternalNotesStore.listForStudent(10).length, 1);
+  assert.equal(InternalNotesStore.countsByStudent(1)[10], 1);
+
+  InternalNotesStore.remove(n1.id);
+  assert.equal(InternalNotesStore.listForStudent(10).length, 0);
+  assert.equal(InternalNotesStore.list().length, 1);
+});
+
+test('extractJoinedPhoneInfo matches joined phone digits against student.phones', () => {
+  const student = {
+    id: 10,
+    name: 'أحمد',
+    notes: '',
+    circleId: 1,
+    circleName: 'حلقة نافع',
+    age: 11,
+    phones: [
+      { key: 'primary', label: 'والد', number: '+963991112233', display: '0991112233' },
+      { key: 'alt1', label: 'والدة', number: '+963994445566', display: '0994445566' },
+    ],
+  };
+
+  const matched = extractJoinedPhoneInfo(
+    { status: 'joined', phone: '963994445566' },
+    {},
+    'circle',
+    student,
+  );
+  assert.equal(matched?.label, 'والدة');
+  assert.equal(matched?.display, '0994445566');
+
+  const explicit = extractJoinedPhoneInfo(
+    { status: 'joined', phone: '+963988000111', label: 'الطالب نفسه' },
+    {},
+    'general',
+    student,
+  );
+  assert.equal(explicit?.label, 'الطالب نفسه');
+  assert.equal(explicit?.display, '+963988000111');
+
+  const empty = extractJoinedPhoneInfo('joined', {}, 'circle', student);
+  assert.equal(empty, null);
+});
+
 
 
 

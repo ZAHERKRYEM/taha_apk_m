@@ -4,9 +4,11 @@ import type { AdminApi } from '../core/api';
 import { PhoneEntry, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import {
+  DEFAULT_REPORT_SECTIONS,
   PeriodReportData,
   REPORT_PERIOD_LABELS,
   ReportPeriod,
+  ReportSections,
   computeReportRange,
   fetchPeriodReport,
   formatDailyReportText,
@@ -15,6 +17,7 @@ import {
 import { savePngReport, sharePngReport, sharePngToParentWhatsapp } from '../core/nativeFiles';
 import { errText, isoDate, today } from '../core/util';
 import { useFeedback } from './Feedback';
+import { ReportSectionsCheckboxes } from './ReportSectionsCheckboxes';
 import { ErrorRetry, Modal, Spinner, inputClass } from './ui';
 
 interface DailyReportModalProps {
@@ -24,6 +27,7 @@ interface DailyReportModalProps {
   studentPhones?: PhoneEntry[];
   initialDate?: string;
   initialPeriod?: ReportPeriod;
+  initialSections?: ReportSections;
   onClose: () => void;
 }
 
@@ -34,6 +38,7 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
   studentPhones,
   initialDate,
   initialPeriod = 'daily',
+  initialSections,
   onClose,
 }) => {
   const { user } = useAuth();
@@ -41,6 +46,7 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
   const allowDownload = canExportFiles(user);
 
   const [period, setPeriod] = useState<ReportPeriod>(initialPeriod);
+  const [sections, setSections] = useState<ReportSections>(initialSections ?? DEFAULT_REPORT_SECTIONS);
   const [date, setDate] = useState(initialDate || isoDate(today()));
   const [phones, setPhones] = useState<PhoneEntry[]>(studentPhones ?? []);
   const [selectedPhoneIdx, setSelectedPhoneIdx] = useState(0);
@@ -75,6 +81,8 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
     };
   }, [api, studentId, studentPhones]);
 
+  const hasAnySection = sections.attendance || sections.recitations || sections.sabr;
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -82,20 +90,40 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
     try {
       const data = await fetchPeriodReport(api, studentId, date, period);
       setReport(data);
-      setRendering(true);
-      const pngBlob = await renderDailyReportPng(data);
-      setBlob(pngBlob);
     } catch (e) {
       setError(errText(e));
     } finally {
       setLoading(false);
-      setRendering(false);
     }
   }, [api, studentId, date, period]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Re-render PNG whenever report data or section checkboxes change
+  useEffect(() => {
+    if (!report || !hasAnySection) {
+      setBlob(null);
+      setRendering(false);
+      return;
+    }
+    let alive = true;
+    setRendering(true);
+    renderDailyReportPng(report, sections)
+      .then((pngBlob) => {
+        if (alive) setBlob(pngBlob);
+      })
+      .catch(() => {
+        if (alive) setBlob(null);
+      })
+      .finally(() => {
+        if (alive) setRendering(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [report, sections, hasAnySection]);
 
   useEffect(() => {
     if (!blob) {
@@ -130,7 +158,7 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
         blob,
         filename,
         `${range.shortHeader} — ${studentName}`,
-        formatDailyReportText(report),
+        formatDailyReportText(report, sections),
       );
       if (outcome.ok && outcome.message) {
         toast(outcome.message);
@@ -150,7 +178,7 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
         blob,
         filename,
         activePhone.number,
-        formatDailyReportText(report),
+        formatDailyReportText(report, sections),
       );
       if (outcome.ok && outcome.message) {
         toast(outcome.message);
@@ -163,9 +191,9 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
   };
 
   const handleCopyText = async () => {
-    if (!report) return;
+    if (!report || !hasAnySection) return;
     try {
-      await navigator.clipboard?.writeText(formatDailyReportText(report));
+      await navigator.clipboard?.writeText(formatDailyReportText(report, sections));
       toast('تم نسخ نص التقرير.');
     } catch {
       toast('تعذّر النسخ.');
@@ -257,6 +285,9 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
           ))}
         </div>
 
+        {/* Section checkboxes */}
+        <ReportSectionsCheckboxes value={sections} onChange={setSections} />
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <label
@@ -331,6 +362,11 @@ export const DailyReportModal: React.FC<DailyReportModalProps> = ({
                 حساب الأستاذ مقيّد من تصدير الملفات للتنزيل المباشر — يمكنك معاينة الصورة ومشاركتها أو إرسالها للأهل.
               </p>
             )}
+          </div>
+        ) : !hasAnySection ? (
+          <div className="py-8 text-center text-muted text-sm flex flex-col items-center gap-2">
+            <ImageIcon className="w-8 h-8" />
+            <span>اختر قسماً واحداً على الأقل لإظهار معاينة التقرير.</span>
           </div>
         ) : (
           <div className="py-8 text-center text-muted text-sm flex flex-col items-center gap-2">

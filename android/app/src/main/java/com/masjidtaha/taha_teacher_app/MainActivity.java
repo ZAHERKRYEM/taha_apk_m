@@ -129,6 +129,15 @@ public class MainActivity extends BridgeActivity {
         return base;
     }
 
+    private static String sanitizeGenericFilename(String filename, String defaultExt) {
+        String base = filename == null ? "" : filename.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        base = base.replace("..", "_");
+        if (base.isEmpty() || base.equals(".")) {
+            base = "export-" + System.currentTimeMillis() + defaultExt;
+        }
+        return base;
+    }
+
     private static byte[] decodeBase64Png(String base64Data) {
         if (base64Data == null || base64Data.isEmpty()) {
             throw new IllegalArgumentException("Empty image data");
@@ -378,6 +387,88 @@ public class MainActivity extends BridgeActivity {
                 return jsonResult(true, "mode", targetPkg != null ? "whatsapp" : "chooser");
             } catch (Exception e) {
                 return jsonResult(false, "error", "تعذّر فتح واتساب لإرسال التقرير.");
+            }
+        }
+
+        @JavascriptInterface
+        public String saveTextFile(String base64Data, String filename, String mimeType) {
+            final String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "text/plain" : mimeType.trim();
+            final String safeName = sanitizeGenericFilename(filename, safeMime.contains("vcard") ? ".vcf" : ".txt");
+            final byte[] bytes;
+            try {
+                bytes = decodeBase64Png(base64Data);
+            } catch (Exception e) {
+                return jsonResult(false, "error", "تعذّرت قراءة بيانات الملف.");
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                final ContentResolver resolver = getContentResolver();
+                final ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Downloads.MIME_TYPE, safeMime);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MasjidTaha");
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                Uri uri = null;
+                try {
+                    uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) {
+                        return jsonResult(false, "error", "تعذّر إنشاء الملف في التنزيلات.");
+                    }
+                    try (OutputStream out = resolver.openOutputStream(uri)) {
+                        if (out == null) {
+                            resolver.delete(uri, null, null);
+                            return jsonResult(false, "error", "تعذّر فتح الملف للحفظ.");
+                        }
+                        out.write(bytes);
+                        out.flush();
+                    }
+                    values.clear();
+                    values.put(MediaStore.Downloads.IS_PENDING, 0);
+                    resolver.update(uri, values, null, null);
+                    return jsonResult(true, "location", "Downloads/MasjidTaha/" + safeName);
+                } catch (Exception e) {
+                    if (uri != null) {
+                        try {
+                            resolver.delete(uri, null, null);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    return jsonResult(false, "error", "تعذّر حفظ الملف في التنزيلات.");
+                }
+            } else {
+                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
+                            REQ_STORAGE_LEGACY
+                    );
+                    return jsonResult(false, "error", "امنح صلاحية التخزين ثم اضغط تصدير مرة أخرى.");
+                }
+                try {
+                    final File dir = new File(
+                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                            "MasjidTaha"
+                    );
+                    if (!dir.exists() && !dir.mkdirs()) {
+                        return jsonResult(false, "error", "تعذّر إنشاء مجلد التنزيلات.");
+                    }
+                    final File outFile = new File(dir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    MediaScannerConnection.scanFile(
+                            MainActivity.this,
+                            new String[]{outFile.getAbsolutePath()},
+                            new String[]{safeMime},
+                            null
+                    );
+                    return jsonResult(true, "location", "Downloads/MasjidTaha/" + safeName);
+                } catch (Exception e) {
+                    return jsonResult(false, "error", "تعذّر حفظ الملف في التنزيلات.");
+                }
             }
         }
     }

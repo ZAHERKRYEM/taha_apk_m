@@ -75,8 +75,8 @@ export function roleScopedLabels(user: AppUser | null | undefined): RoleScopedLa
   };
 }
 
-/** قائمة صلات القرابة المعتمدة في الخادم (PHONE_RELATIONS في halaqat/models.py) */
-export const PHONE_RELATIONS = ['والد', 'والدة', 'أخ', 'أخت', 'جد', 'عم', 'خال'] as const;
+/** قائمة صلات القرابة المعتمدة في التطبيق والخادم */
+export const PHONE_RELATIONS = ['والد', 'والدة', 'أخ', 'أخت', 'جد', 'عم', 'خال', 'الطالب نفسه'] as const;
 export type PhoneRelation = (typeof PHONE_RELATIONS)[number];
 
 const APP_ACCESS_CAPS = [

@@ -7,14 +7,17 @@ import {
   ChevronRight,
   Download,
   Mic,
+  StickyNote,
+  Trash2,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { CircleSummary, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
+import { InternalNote, InternalNotesStore } from '../core/internalNotes';
 import { PendingQueue } from '../core/pendingQueue';
 import { subscribeSyncCompleted } from '../core/sync';
-import { addDays, errText, isoDate, isOfflineError, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
+import { addDays, errText, isoDate, isOfflineError, openDatePicker, parseIsoDate, prettyDate, prettyIso, sameDay, today } from '../core/util';
 import {
   ATT_STATUS_LABEL,
   ATT_STATUS_ORDER,
@@ -33,9 +36,11 @@ import {
   EmptyState,
   ErrorRetry,
   LoadingView,
+  Modal,
   PageHeader,
   SectionTitle,
   SlowServerBanner,
+  inputClass,
 } from '../components/ui';
 import { WeekStrip } from '../components/WeekStrip';
 
@@ -64,11 +69,59 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reciting, setReciting] = useState<StudentRow | null>(null);
+  const [noteStudent, setNoteStudent] = useState<StudentRow | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [noteCounts, setNoteCounts] = useState<Record<number, number>>(() =>
+    InternalNotesStore.countsByStudent(circle.id),
+  );
+  const [studentNotes, setStudentNotes] = useState<InternalNote[]>([]);
   const [exporting, setExporting] = useState(false);
   const [loadedCircles, setLoadedCircles] = useState<CircleSummary[]>(propCircles ?? []);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const genRef = useRef(0);
   const hasSheetRef = useRef(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setNoteCounts(InternalNotesStore.countsByStudent(circle.id));
+      if (noteStudent) {
+        setStudentNotes(InternalNotesStore.listForStudent(noteStudent.id));
+      }
+    };
+    sync();
+    return InternalNotesStore.subscribe(sync);
+  }, [circle.id, noteStudent]);
+
+  const openNotesModal = (row: StudentRow) => {
+    setNoteStudent(row);
+    setNoteDraft('');
+    setStudentNotes(InternalNotesStore.listForStudent(row.id));
+  };
+
+  const handleSaveInternalNote = () => {
+    if (!noteStudent) return;
+    const text = noteDraft.trim();
+    if (!text) {
+      toast('أدخل نص الملاحظة أولاً.');
+      return;
+    }
+    try {
+      InternalNotesStore.add({
+        circleId: circle.id,
+        circleName: circle.name,
+        studentId: noteStudent.id,
+        studentName: noteStudent.name,
+        date: dateIso,
+        text,
+        authorName: user?.name || user?.username || 'الأستاذ',
+        authorRole: user?.roleLabel || '',
+      });
+      setNoteDraft('');
+      toast('تم حفظ الملاحظة الداخلية (لا تظهر في التقارير).');
+    } catch (e) {
+      toast(errText(e));
+    }
+  };
 
   const allCircles = propCircles && propCircles.length > 0 ? propCircles : loadedCircles;
   const currentIdx = allCircles.findIndex((c) => c.id === circle.id);
@@ -447,6 +500,22 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
                             <span>{row.lastPage}</span>
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => openNotesModal(row)}
+                          title="ملاحظة داخلية (لا تظهر في التقارير)"
+                          aria-label={`ملاحظة داخلية للطالب ${row.name}`}
+                          className={`h-8.5 px-2 rounded-lg border text-[12px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                            (noteCounts[row.id] ?? 0) > 0
+                              ? 'border-warning/60 bg-warning-bg text-warning'
+                              : 'border-accent-light text-muted hover:bg-bg-alt hover:text-primary-deep'
+                          }`}
+                        >
+                          <StickyNote className="w-3.5 h-3.5" />
+                          {(noteCounts[row.id] ?? 0) > 0 && (
+                            <span className="tabular-nums">{noteCounts[row.id]}</span>
+                          )}
+                        </button>
                         {canRecite && (
                           <button
                             type="button"
@@ -511,6 +580,81 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
             if (changed) load(true);
           }}
         />
+      )}
+
+      {noteStudent && (
+        <Modal
+          title={`ملاحظات داخلية — ${noteStudent.name}`}
+          onClose={() => setNoteStudent(null)}
+          footer={
+            <div className="flex items-center justify-end gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => setNoteStudent(null)}
+                className="px-3 py-2 rounded-lg text-xs text-muted hover:bg-bg-alt cursor-pointer"
+              >
+                إغلاق
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveInternalNote}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-primary text-white hover:bg-primary-dark cursor-pointer"
+              >
+                حفظ الملاحظة
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <div className="rounded-xl bg-warning-bg border border-warning/40 px-3 py-2 text-xs text-ink leading-relaxed">
+              ملاحظة داخلية بين الأستاذ والإدارة فقط — تظهر في الصفحة الرئيسية ولا تظهر في تقارير الطلاب إطلاقاً.
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="internal-note-input" className="block text-xs font-bold text-primary-dark">
+                إضافة ملاحظة جديدة ({prettyIso(dateIso)})
+              </label>
+              <textarea
+                id="internal-note-input"
+                rows={3}
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder="مثال: يحتاج متابعة في الحفظ أو تواصل مع ولي الأمر…"
+                className={inputClass}
+              />
+            </div>
+
+            {studentNotes.length > 0 && (
+              <div className="space-y-2 pt-1 border-t border-accent-light">
+                <div className="text-xs font-bold text-muted">الملاحظات المسجّلة ({studentNotes.length})</div>
+                <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                  {studentNotes.map((n) => (
+                    <div
+                      key={n.id}
+                      className="rounded-xl bg-bg-alt border border-accent-light p-2.5 flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap">{n.text}</p>
+                        <div className="text-[11px] text-muted">
+                          {n.authorName}
+                          {n.authorRole ? ` (${n.authorRole})` : ''} • {prettyIso(n.date)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => InternalNotesStore.remove(n.id)}
+                        title="حذف الملاحظة"
+                        aria-label="حذف الملاحظة الداخلية"
+                        className="w-7 h-7 rounded-lg flex items-center justify-center text-error hover:bg-error-bg shrink-0 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </Modal>
       )}
     </div>
   );

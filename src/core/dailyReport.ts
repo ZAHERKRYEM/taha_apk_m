@@ -3,7 +3,7 @@
 import type { AdminApi } from './api';
 import { DailyReportData, SabrItem, StudentProfile } from './appModels';
 import { ATT_STATUS_LABEL, AttStatus, REC_GRADE_LABEL, REC_KIND_LABEL, RecitationEntry } from '../models';
-import { isoDate, today } from './util';
+import { ARABIC_MONTHS, isoDate, today } from './util';
 
 export type ReportPeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -13,20 +13,17 @@ export const REPORT_PERIOD_LABELS: Record<ReportPeriod, string> = {
   monthly: 'شهري',
 };
 
-const ARABIC_MONTHS = [
-  'يناير',
-  'فبراير',
-  'مارس',
-  'أبريل',
-  'مايو',
-  'يونيو',
-  'يوليو',
-  'أغسطس',
-  'سبتمبر',
-  'أكتوبر',
-  'نوفمبر',
-  'ديسمبر',
-];
+export interface ReportSections {
+  attendance: boolean;
+  recitations: boolean;
+  sabr: boolean;
+}
+
+export const DEFAULT_REPORT_SECTIONS: ReportSections = {
+  attendance: true,
+  recitations: true,
+  sabr: true,
+};
 
 const ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
@@ -245,7 +242,11 @@ export async function fetchPeriodReport(
   });
 }
 
-export function formatDailyReportText(report: DailyReportData | PeriodReportData): string {
+export function formatDailyReportText(
+  report: DailyReportData | PeriodReportData,
+  sections?: Partial<ReportSections>,
+): string {
+  const sec: ReportSections = { ...DEFAULT_REPORT_SECTIONS, ...sections };
   const p: ReportPeriod = 'period' in report ? report.period : 'daily';
   const range = computeReportRange(report.date, p);
   const attCounts = 'attendanceCounts' in report ? report.attendanceCounts : null;
@@ -260,56 +261,62 @@ export function formatDailyReportText(report: DailyReportData | PeriodReportData
   } else {
     lines.push(`الفترة: ${range.badgeText}${range.period === 'monthly' ? ` (${range.from} ← ${range.to})` : ''}`);
   }
-  lines.push('');
 
-  if (p === 'daily') {
-    lines.push(`الحضور: ${report.attendance?.statusDisplay || 'لم يُسجّل'}`);
-  } else if (attCounts && attCounts.total > 0) {
-    lines.push(
-      `الحضور: حاضر ${attCounts.present} • متأخر ${attCounts.late} • إذن ${attCounts.excused} • غائب ${attCounts.absent}` +
-        (attCounts.rate != null ? ` (${attCounts.rate}%)` : ''),
-    );
-  } else {
-    lines.push('الحضور: لا توجد سجلات حديثة ضمن هذه الفترة.');
-  }
-
-  lines.push('');
-  lines.push(`التسميع (${report.recitations.length}):`);
-  if (report.recitations.length === 0) {
-    lines.push(`• لا يوجد تسميع مسجّل في ${p === 'daily' ? 'هذا اليوم' : 'هذه الفترة'}.`);
-  } else {
-    const shown = report.recitations.slice(0, p === 'daily' ? 20 : 12);
-    for (const r of shown) {
-      const parts = [r.range || 'تسميع'];
-      if (r.kindDisplay) parts.push(`(${r.kindDisplay})`);
-      if (r.gradeDisplay) parts.push(`— ${r.gradeDisplay}`);
-      if (r.partnerRole === 'listener' && r.partnerName) {
-        parts.push(`— سُرد له: ${r.partnerName}`);
-      } else {
-        if (r.partnerName) parts.push(`— سرد مع ${r.partnerName}`);
-        if (r.naqarat > 0 || r.raddat > 0) {
-          parts.push(`— نقرات: ${r.naqarat}، ردّات: ${r.raddat}`);
-        }
-      }
-      lines.push(`• ${parts.join(' ')}`);
-    }
-    if (report.recitations.length > shown.length) {
-      lines.push(`• و${report.recitations.length - shown.length} سجلات أخرى…`);
-    }
-    if (report.totals.pages > 0 || report.totals.naqarat > 0 || report.totals.raddat > 0) {
+  if (sec.attendance) {
+    lines.push('');
+    if (p === 'daily') {
+      lines.push(`الحضور: ${report.attendance?.statusDisplay || 'لم يُسجّل'}`);
+    } else if (attCounts && attCounts.total > 0) {
       lines.push(
-        `المجموع: ${report.totals.pages} صفحة • ${report.totals.naqarat} نقرة • ${report.totals.raddat} ردّة`,
+        `الحضور: حاضر ${attCounts.present} • متأخر ${attCounts.late} • إذن ${attCounts.excused} • غائب ${attCounts.absent}` +
+          (attCounts.rate != null ? ` (${attCounts.rate}%)` : ''),
       );
+    } else {
+      lines.push('الحضور: لا توجد سجلات حديثة ضمن هذه الفترة.');
     }
   }
 
-  lines.push('');
-  lines.push(`السبر (${report.sabr.length}):`);
-  if (report.sabr.length === 0) {
-    lines.push(`• لا يوجد سبر في ${p === 'daily' ? 'هذا اليوم' : 'هذه الفترة'}.`);
-  } else {
-    for (const s of report.sabr) {
-      lines.push(`• ${s.notes || 'تم تسجيل السبر'}`);
+  if (sec.recitations) {
+    lines.push('');
+    lines.push(`التسميع والسرد (${report.recitations.length}):`);
+    if (report.recitations.length === 0) {
+      lines.push(`• لا يوجد تسميع مسجّل في ${p === 'daily' ? 'هذا اليوم' : 'هذه الفترة'}.`);
+    } else {
+      const shown = report.recitations.slice(0, p === 'daily' ? 20 : 12);
+      for (const r of shown) {
+        const parts = [r.range || 'تسميع'];
+        if (r.kindDisplay) parts.push(`(${r.kindDisplay})`);
+        if (r.gradeDisplay) parts.push(`— ${r.gradeDisplay}`);
+        if (r.partnerRole === 'listener' && r.partnerName) {
+          parts.push(`— سُرد له: ${r.partnerName}`);
+        } else {
+          if (r.partnerName) parts.push(`— سرد مع ${r.partnerName}`);
+          if (r.naqarat > 0 || r.raddat > 0) {
+            parts.push(`— نقرات: ${r.naqarat}، ردّات: ${r.raddat}`);
+          }
+        }
+        lines.push(`• ${parts.join(' ')}`);
+      }
+      if (report.recitations.length > shown.length) {
+        lines.push(`• و${report.recitations.length - shown.length} سجلات أخرى…`);
+      }
+      if (report.totals.pages > 0 || report.totals.naqarat > 0 || report.totals.raddat > 0) {
+        lines.push(
+          `المجموع: ${report.totals.pages} صفحة • ${report.totals.naqarat} نقرة • ${report.totals.raddat} ردّة`,
+        );
+      }
+    }
+  }
+
+  if (sec.sabr) {
+    lines.push('');
+    lines.push(`المحفوظات والسبر (${report.sabr.length}):`);
+    if (report.sabr.length === 0) {
+      lines.push(`• لا يوجد سبر في ${p === 'daily' ? 'هذا اليوم' : 'هذه الفترة'}.`);
+    } else {
+      for (const s of report.sabr) {
+        lines.push(`• ${s.notes || 'تم تسجيل السبر'}`);
+      }
     }
   }
 
@@ -410,7 +417,11 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
-export async function renderDailyReportPng(report: DailyReportData | PeriodReportData): Promise<Blob> {
+export async function renderDailyReportPng(
+  report: DailyReportData | PeriodReportData,
+  sections?: Partial<ReportSections>,
+): Promise<Blob> {
+  const sec: ReportSections = { ...DEFAULT_REPORT_SECTIONS, ...sections };
   const period: ReportPeriod = 'period' in report ? report.period : 'daily';
   const range = computeReportRange(report.date, period);
   const attCounts = 'attendanceCounts' in report ? report.attendanceCounts : null;
@@ -480,18 +491,22 @@ export async function renderDailyReportPng(report: DailyReportData | PeriodRepor
     return { lines, h: Math.max(62, lines.length * 36 + 32) };
   });
 
-  const attCardH = period !== 'daily' && attCounts ? 168 : 0;
-  const recCardH =
-    96 +
-    (recBlocks.length === 0 ? 78 : recBlocks.reduce((acc, b) => acc + b.h + 14, 0)) +
-    (extraRecsCount > 0 ? 44 : 0) +
-    (report.recitations.length > 0 ? 84 : 24);
-  const sabrCardH = 96 + (sabrBlocks.length === 0 ? 76 : sabrBlocks.reduce((acc, b) => acc + b.h + 12, 0)) + 22;
+  const attCardH = sec.attendance && period !== 'daily' && attCounts ? 168 : 0;
+  const recCardH = sec.recitations
+    ? 96 +
+      (recBlocks.length === 0 ? 78 : recBlocks.reduce((acc, b) => acc + b.h + 14, 0)) +
+      (extraRecsCount > 0 ? 44 : 0) +
+      (report.recitations.length > 0 ? 84 : 24)
+    : 0;
+  const sabrCardH = sec.sabr
+    ? 96 + (sabrBlocks.length === 0 ? 76 : sabrBlocks.reduce((acc, b) => acc + b.h + 12, 0)) + 22
+    : 0;
 
-  const H = Math.max(
-    1220,
-    290 + 180 + (attCardH ? attCardH + 28 : 0) + recCardH + 28 + sabrCardH + 120,
-  );
+  const contentTotalH =
+    (attCardH ? attCardH + 28 : 0) +
+    (recCardH ? recCardH + 28 : 0) +
+    (sabrCardH ? sabrCardH + 28 : 0);
+  const H = Math.max(640, 290 + 180 + contentTotalH + 92);
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -565,34 +580,36 @@ export async function renderDailyReportPng(report: DailyReportData | PeriodRepor
   ctx.font = `500 26px ${fontFamily}`;
   ctx.fillText(report.student.circle ? `الحلقة: ${report.student.circle}` : 'بلا حلقة', W - PAD - 36, y + 78);
 
-  const attStatus = report.attendance?.status || '';
-  const attPal =
-    period !== 'daily' && attCounts?.rate != null
-      ? attCounts.rate >= 80
-        ? { main: success, bg: successBg }
-        : attCounts.rate >= 60
-          ? { main: warning, bg: warningBg }
-          : { main: error, bg: errorBg }
-      : statusPalette[attStatus] ?? { main: muted, bg: bgAlt };
-  const attText =
-    report.attendance?.statusDisplay ||
-    (period === 'daily' ? 'لم يُسجّل' : REPORT_PERIOD_LABELS[period]);
-  ctx.font = `700 27px ${fontFamily}`;
-  const badgeW = Math.max(170, ctx.measureText(attText).width + 54);
-  roundRect(ctx, PAD + 32, y + 34, badgeW, 64, 32);
-  ctx.fillStyle = attPal.bg;
-  ctx.fill();
-  ctx.strokeStyle = attPal.main;
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.textAlign = 'center';
-  ctx.fillStyle = attPal.main;
-  ctx.fillText(attText, PAD + 32 + badgeW / 2, y + 48);
+  if (sec.attendance) {
+    const attStatus = report.attendance?.status || '';
+    const attPal =
+      period !== 'daily' && attCounts?.rate != null
+        ? attCounts.rate >= 80
+          ? { main: success, bg: successBg }
+          : attCounts.rate >= 60
+            ? { main: warning, bg: warningBg }
+            : { main: error, bg: errorBg }
+        : statusPalette[attStatus] ?? { main: muted, bg: bgAlt };
+    const attText =
+      report.attendance?.statusDisplay ||
+      (period === 'daily' ? 'لم يُسجّل' : REPORT_PERIOD_LABELS[period]);
+    ctx.font = `700 27px ${fontFamily}`;
+    const badgeW = Math.max(170, ctx.measureText(attText).width + 54);
+    roundRect(ctx, PAD + 32, y + 34, badgeW, 64, 32);
+    ctx.fillStyle = attPal.bg;
+    ctx.fill();
+    ctx.strokeStyle = attPal.main;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = attPal.main;
+    ctx.fillText(attText, PAD + 32 + badgeW / 2, y + 48);
+  }
 
   y += 164;
 
   // Attendance breakdown card for weekly/monthly
-  if (period !== 'daily' && attCounts) {
+  if (sec.attendance && period !== 'daily' && attCounts) {
     roundRect(ctx, PAD, y, CONTENT_W, attCardH, 24);
     ctx.fillStyle = card;
     ctx.fill();
@@ -627,6 +644,7 @@ export async function renderDailyReportPng(report: DailyReportData | PeriodRepor
   }
 
   // Recitation Card
+  if (sec.recitations) {
   roundRect(ctx, PAD, y, CONTENT_W, recCardH, 24);
   ctx.fillStyle = card;
   ctx.fill();
@@ -637,7 +655,7 @@ export async function renderDailyReportPng(report: DailyReportData | PeriodRepor
   ctx.textAlign = 'right';
   ctx.fillStyle = primaryDeep;
   ctx.font = `700 32px ${fontFamily}`;
-  ctx.fillText(`التسميع (${report.recitations.length})`, W - PAD - 36, y + 28);
+  ctx.fillText(`التسميع والسرد (${report.recitations.length})`, W - PAD - 36, y + 28);
 
   let ry = y + 84;
   if (recBlocks.length === 0) {
@@ -713,8 +731,10 @@ export async function renderDailyReportPng(report: DailyReportData | PeriodRepor
   }
 
   y += recCardH + 28;
+  }
 
   // Sabr Card
+  if (sec.sabr) {
   roundRect(ctx, PAD, y, CONTENT_W, sabrCardH, 24);
   ctx.fillStyle = card;
   ctx.fill();
@@ -725,7 +745,7 @@ export async function renderDailyReportPng(report: DailyReportData | PeriodRepor
   ctx.textAlign = 'right';
   ctx.fillStyle = primaryDeep;
   ctx.font = `700 32px ${fontFamily}`;
-  ctx.fillText(`السبر (${report.sabr.length})`, W - PAD - 36, y + 28);
+  ctx.fillText(`المحفوظات والسبر (${report.sabr.length})`, W - PAD - 36, y + 28);
 
   let sy = y + 84;
   if (sabrBlocks.length === 0) {
@@ -750,6 +770,7 @@ export async function renderDailyReportPng(report: DailyReportData | PeriodRepor
       }
       sy += b.h + 12;
     }
+  }
   }
 
   ctx.textAlign = 'center';

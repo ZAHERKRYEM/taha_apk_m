@@ -18,9 +18,13 @@ import {
 import { CircleSummary, PHONE_RELATIONS, PhoneEntry, StudentItem, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { errText, isoDate, today } from '../core/util';
+import { saveVcfFile } from '../core/nativeFiles';
+import { buildStudentVcards } from '../core/vcf';
 import {
+  JoinedPhoneInfo,
   MembershipState,
   computeStudentInvite,
+  extractJoinedPhoneInfo,
   resolveGroupLinks,
   safeHttpsHref,
 } from '../core/waInvites';
@@ -88,7 +92,14 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   useEffect(() => {
     if (!api) return;
     api.circles().then(setCircles).catch(() => {});
-    api.phoneRelations().then(setRelations).catch(() => {});
+    api
+      .phoneRelations()
+      .then((rels) => {
+        const merged = [...rels];
+        if (!merged.includes('الطالب نفسه')) merged.push('الطالب نفسه');
+        setRelations(merged);
+      })
+      .catch(() => {});
   }, [api]);
 
   const loadAll = useCallback(async () => {
@@ -256,6 +267,22 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     }
   };
 
+  const exportVcf = async () => {
+    if (!allowExport) return;
+    const vcf = buildStudentVcards(students);
+    if (!vcf) {
+      toast('لا توجد أرقام هواتف صالحة للتصدير إلى VCF.');
+      return;
+    }
+    setExporting(true);
+    try {
+      const outcome = await saveVcfFile(vcf, `taha-contacts-${isoDate(today())}.vcf`);
+      toast(outcome.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handlePhonesUpdated = (studentId: number, phones: PhoneEntry[]) => {
     setStudents((prev) => prev.map((s) => (s.id === studentId ? { ...s, phones } : s)));
   };
@@ -275,11 +302,23 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     return 'unknown';
   };
 
+  const studentsById = useMemo(() => {
+    const map = new Map<number, StudentItem>();
+    for (const s of students) map.set(s.id, s);
+    return map;
+  }, [students]);
+
   const parseStatusRow = (row: JsonMap, idx: number) => {
     const studentObj = row.student && typeof row.student === 'object' ? (row.student as JsonMap) : null;
     const rawCircleId = studentObj?.circle_id ?? row.circle_id ?? (row.circle && typeof row.circle === 'object' ? (row.circle as JsonMap).id : null);
+    const id = Number(studentObj?.id ?? row.id ?? row.student_id ?? idx);
+    const student = studentsById.get(id) ?? null;
+    const rawCircleField = row.circle_group ?? row.circle_status ?? row.in_circle ?? row.circle_member ?? row.circle_ok;
+    const rawGeneralField = row.general ?? row.in_general ?? row.general_member ?? row.general_ok;
+    const inCircle = extractMembership(rawCircleField);
+    const inGeneral = extractMembership(rawGeneralField);
     return {
-      key: Number(studentObj?.id ?? row.id ?? row.student_id ?? idx),
+      key: id,
       name: String(studentObj?.name ?? row.name ?? row.student_name ?? '—'),
       circle: String(
         studentObj?.circle ??
@@ -292,16 +331,12 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
               : ''),
       ),
       circleId: typeof rawCircleId === 'number' && Number.isFinite(rawCircleId) ? rawCircleId : null,
-      inCircle: extractMembership(row.circle_group ?? row.circle_status ?? row.in_circle ?? row.circle_member ?? row.circle_ok),
-      inGeneral: extractMembership(row.general ?? row.in_general ?? row.general_member ?? row.general_ok),
+      inCircle,
+      inGeneral,
+      circleJoined: inCircle === 'joined' ? extractJoinedPhoneInfo(rawCircleField, row, 'circle', student) : null,
+      generalJoined: inGeneral === 'joined' ? extractJoinedPhoneInfo(rawGeneralField, row, 'general', student) : null,
     };
   };
-
-  const studentsById = useMemo(() => {
-    const map = new Map<number, StudentItem>();
-    for (const s of students) map.set(s.id, s);
-    return map;
-  }, [students]);
 
   const groupLinks = useMemo(() => resolveGroupLinks(waGeneral, waGroups), [waGeneral, waGroups]);
 
@@ -343,12 +378,31 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     return hay.includes(needle);
   });
 
-  const memberBadge = (val: 'joined' | 'missing' | 'no_phone' | 'unknown', label: string) => {
+  const memberBadge = (
+    val: 'joined' | 'missing' | 'no_phone' | 'unknown',
+    label: string,
+    joinedInfo?: JoinedPhoneInfo | null,
+  ) => {
     if (val === 'joined') {
+      const detail = joinedInfo
+        ? [joinedInfo.label, joinedInfo.display || joinedInfo.phone].filter(Boolean).join(' • ')
+        : '';
       return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-bg text-success text-[11px] font-bold">
-          <CheckCircle2 className="w-3 h-3" />
+        <span className="inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded-full bg-success-bg text-success text-[11px] font-bold max-w-full">
+          <CheckCircle2 className="w-3 h-3 shrink-0" />
           <span>{label}: منضم</span>
+          {detail && (
+            <span className="font-medium opacity-90">
+              (
+              {joinedInfo?.label ? `${joinedInfo.label}${joinedInfo.display || joinedInfo.phone ? ' • ' : ''}` : ''}
+              {joinedInfo?.display || joinedInfo?.phone ? (
+                <span dir="ltr" className="inline-block tabular-nums">
+                  {joinedInfo.display || joinedInfo.phone}
+                </span>
+              ) : null}
+              )
+            </span>
+          )}
         </span>
       );
     }
@@ -382,15 +436,26 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         onBack={onBack}
         actions={
           tab === 'phones' && allowExport ? (
-            <button
-              type="button"
-              disabled={loading || exporting || students.length === 0}
-              onClick={exportCsv}
-              className="h-9 px-3 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {exporting ? <Spinner className="w-3.5 h-3.5 border-white/40 border-t-white" /> : <Download className="w-4 h-4" />}
-              <span>تصدير CSV</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={loading || exporting || withPhonesCount === 0}
+                onClick={exportVcf}
+                className="h-9 px-2.5 rounded-xl border border-accent-light bg-white hover:bg-bg-alt text-primary-deep text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>VCF</span>
+              </button>
+              <button
+                type="button"
+                disabled={loading || exporting || students.length === 0}
+                onClick={exportCsv}
+                className="h-9 px-2.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                {exporting ? <Spinner className="w-3.5 h-3.5 border-white/40 border-t-white" /> : <Download className="w-3.5 h-3.5" />}
+                <span>CSV</span>
+              </button>
+            </div>
           ) : tab === 'whatsapp' && canManageWa ? (
             <button
               type="button"
@@ -526,6 +591,7 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                       <InlinePhoneEditor
                         api={api}
                         student={s}
+                        allStudents={students}
                         relations={relations}
                         canEdit={canEditPhones}
                         onUpdated={handlePhonesUpdated}
@@ -699,9 +765,9 @@ export const PhonesScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                           <div className="text-sm font-bold text-ink truncate">{row.name}</div>
                           {row.circle && <div className="text-xs text-muted truncate">{row.circle}</div>}
                         </div>
-                        <div className="flex flex-wrap gap-1.5 shrink-0">
-                          {memberBadge(row.inCircle, 'الحلقة')}
-                          {memberBadge(row.inGeneral, 'العامة')}
+                        <div className="flex flex-wrap gap-1.5 min-w-0 max-w-full">
+                          {memberBadge(row.inCircle, 'الحلقة', row.circleJoined)}
+                          {memberBadge(row.inGeneral, 'العامة', row.generalJoined)}
                         </div>
                       </div>
                       {isMissing && inv && (
