@@ -754,6 +754,8 @@ import { prettyIso, prettyDateTime } from '../src/core/util';
 import { buildStudentVcards, escapeVcfValue } from '../src/core/vcf';
 import {
   STUDENT_NOTE_MAX_LENGTH,
+  computeMovePriority,
+  isUnsupportedPhoneActionError,
   parseStudentNoteItem,
   parseStudentNotesPage,
 } from '../src/core/appModels';
@@ -955,6 +957,23 @@ test('extractJoinedPhoneInfo matches joined phone digits against student.phones'
 
   const empty = extractJoinedPhoneInfo('joined', {}, 'circle', student);
   assert.equal(empty, null);
+});
+
+test('computeMovePriority and isUnsupportedPhoneActionError handle phone reordering accurately', () => {
+  assert.equal(computeMovePriority(1, 'up', 2), '1');
+  assert.equal(computeMovePriority(0, 'down', 2), '2');
+  assert.equal(computeMovePriority(0, 'up', 2), '1');
+  assert.equal(computeMovePriority(1, 'down', 2), '2');
+  assert.equal(computeMovePriority(2, 'up', 3), '2');
+  assert.equal(computeMovePriority(1, 'down', 3), '3');
+
+  assert.equal(isUnsupportedPhoneActionError('إجراء غير مدعوم.'), true);
+  assert.equal(isUnsupportedPhoneActionError('إجراء غير معروف'), true);
+  assert.equal(isUnsupportedPhoneActionError('عملية غير صالحة'), true);
+  assert.equal(isUnsupportedPhoneActionError('Invalid action'), true);
+  assert.equal(isUnsupportedPhoneActionError('أولوية الرقم مطلوبة.'), false);
+  assert.equal(isUnsupportedPhoneActionError('الأولوية غير صالحة.'), false);
+  assert.equal(isUnsupportedPhoneActionError('رقم الهاتف غير صالح.'), false);
 });
 
 

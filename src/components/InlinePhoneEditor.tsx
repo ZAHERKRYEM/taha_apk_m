@@ -13,7 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import type { AdminApi } from '../core/api';
-import { PHONE_RELATIONS, PhoneEntry, PhonePreviewResult, StudentItem } from '../core/appModels';
+import {
+  PHONE_RELATIONS,
+  PhoneEntry,
+  PhonePreviewResult,
+  StudentItem,
+  computeMovePriority,
+  isUnsupportedPhoneActionError,
+} from '../core/appModels';
 import { errText } from '../core/util';
 import { useFeedback } from './Feedback';
 import { Modal, Spinner } from './ui';
@@ -29,9 +36,9 @@ interface InlinePhoneEditorProps {
 
 type DraftState =
   | { mode: 'add'; number: string; label: string; priority: string }
-  | { mode: 'edit'; key: string; number: string; label: string }
+  | { mode: 'edit'; key: string; number: string; label: string; priority: string }
   | { mode: 'delete'; key: string; display: string }
-  | { mode: 'move'; key: string; direction: 'up' | 'down' };
+  | { mode: 'move'; key: string; direction: 'up' | 'down'; priority: string };
 
 export const InlinePhoneEditor: React.FC<InlinePhoneEditorProps> = ({
   api,
@@ -180,13 +187,29 @@ export const InlinePhoneEditor: React.FC<InlinePhoneEditorProps> = ({
           key: d.key,
           number: d.number.trim(),
           label: d.label,
+          priority: d.priority,
         });
       } else if (d.mode === 'move') {
-        res = await api.previewStudentPhone(student.id, {
-          action: 'move',
-          key: d.key,
-          direction: d.direction,
-        });
+        try {
+          res = await api.previewStudentPhone(student.id, {
+            action: 'move',
+            key: d.key,
+            direction: d.direction,
+            priority: d.priority,
+          });
+        } catch (moveErr) {
+          const phone = student.phones.find((p) => p.key === d.key);
+          if (!phone || !isUnsupportedPhoneActionError(errText(moveErr))) {
+            throw moveErr;
+          }
+          res = await api.previewStudentPhone(student.id, {
+            action: 'edit',
+            key: d.key,
+            number: phone.number || phone.display,
+            label: phone.label || 'والد',
+            priority: d.priority,
+          });
+        }
       } else {
         res = await api.previewStudentPhone(student.id, {
           action: 'delete',
@@ -196,6 +219,9 @@ export const InlinePhoneEditor: React.FC<InlinePhoneEditorProps> = ({
       setPreview(res);
     } catch (e) {
       setError(errText(e));
+      if (d.mode === 'move' || d.mode === 'delete') {
+        setDraft(null);
+      }
     } finally {
       setBusy(false);
     }
@@ -214,6 +240,9 @@ export const InlinePhoneEditor: React.FC<InlinePhoneEditorProps> = ({
       const msg = errText(e);
       setError(msg);
       setPreview(null);
+      if (draft?.mode === 'move' || draft?.mode === 'delete') {
+        setDraft(null);
+      }
     } finally {
       setBusy(false);
     }
@@ -237,7 +266,12 @@ export const InlinePhoneEditor: React.FC<InlinePhoneEditorProps> = ({
                         type="button"
                         disabled={!canMoveUp || busy}
                         onClick={() => {
-                          const d: DraftState = { mode: 'move', key: ph.key, direction: 'up' };
+                          const d: DraftState = {
+                            mode: 'move',
+                            key: ph.key,
+                            direction: 'up',
+                            priority: computeMovePriority(idx, 'up', student.phones.length),
+                          };
                           setDraft(d);
                           void requestPreview(d);
                         }}
@@ -251,7 +285,12 @@ export const InlinePhoneEditor: React.FC<InlinePhoneEditorProps> = ({
                         type="button"
                         disabled={!canMoveDown || busy}
                         onClick={() => {
-                          const d: DraftState = { mode: 'move', key: ph.key, direction: 'down' };
+                          const d: DraftState = {
+                            mode: 'move',
+                            key: ph.key,
+                            direction: 'down',
+                            priority: computeMovePriority(idx, 'down', student.phones.length),
+                          };
                           setDraft(d);
                           void requestPreview(d);
                         }}
@@ -301,7 +340,13 @@ export const InlinePhoneEditor: React.FC<InlinePhoneEditorProps> = ({
                         onClick={() => {
                           setPreview(null);
                           setError(null);
-                          setDraft({ mode: 'edit', key: ph.key, number: ph.number, label: ph.label || '' });
+                          setDraft({
+                            mode: 'edit',
+                            key: ph.key,
+                            number: ph.number,
+                            label: ph.label || '',
+                            priority: String(idx + 1),
+                          });
                         }}
                         className="w-8 h-8 rounded-lg flex items-center justify-center text-primary-dark hover:bg-bg-alt cursor-pointer"
                         title="تعديل الرقم"

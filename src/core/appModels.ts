@@ -191,6 +191,20 @@ export function parsePhonePreview(j: JsonMap): PhonePreviewResult {
   };
 }
 
+/** حساب رقم الأولوية (1-based) بعد تحريك الرقم للأعلى أو للأسفل */
+export function computeMovePriority(currentIndex: number, direction: 'up' | 'down', total: number): string {
+  const maxIdx = Math.max(0, total - 1);
+  const targetIdx = direction === 'up' ? Math.max(0, currentIndex - 1) : Math.min(maxIdx, currentIndex + 1);
+  return String(targetIdx + 1);
+}
+
+/** التحقق إن كان خطأ الخادم ناتجاً عن عدم دعم اسم الإجراء (وليس خطأ تحقق في الحقول) */
+export function isUnsupportedPhoneActionError(message: string): boolean {
+  return /(إجراء|عملية).*(غير|مدعوم|معروف|صالح|مسموح)|(invalid|unknown|unsupported)\s*action|action.*(invalid|unknown|unsupported)/i.test(
+    message,
+  );
+}
+
 export interface StudentItem {
   id: number;
   name: string;
