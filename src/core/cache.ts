@@ -66,6 +66,10 @@ const INVALIDATION_RULES: Array<{ match: (path: string) => boolean; prefixes: st
     match: (p) => p.startsWith('whatsapp/groups/'),
     prefixes: ['whatsapp/groups/'],
   },
+  {
+    match: (p) => p.startsWith('student-notes/'),
+    prefixes: ['student-notes/'],
+  },
 ];
 
 // ── Pure helpers (unit-testable) ──

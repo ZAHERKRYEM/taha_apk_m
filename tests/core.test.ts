@@ -750,9 +750,13 @@ test('waInvites builds targeted invite links only for missing groups', () => {
   assert.equal(noPhone.reasonIfDisabled, 'بلا رقم هاتف');
 });
 
-import { prettyIso } from '../src/core/util';
+import { prettyIso, prettyDateTime } from '../src/core/util';
 import { buildStudentVcards, escapeVcfValue } from '../src/core/vcf';
-import { InternalNotesStore } from '../src/core/internalNotes';
+import {
+  STUDENT_NOTE_MAX_LENGTH,
+  parseStudentNoteItem,
+  parseStudentNotesPage,
+} from '../src/core/appModels';
 import { extractJoinedPhoneInfo } from '../src/core/waInvites';
 
 test('Levantine Arabic month names appear in prettyIso and monthly ranges', () => {
@@ -821,37 +825,100 @@ test('formatDailyReportText respects ReportSections checkboxes', () => {
   assert.equal(attAndRec.includes('المحفوظات والسبر'), false);
 });
 
-test('InternalNotesStore persists, filters by student/circle, and removes notes', () => {
-  store.clear();
-  const n1 = InternalNotesStore.add({
-    circleId: 1,
-    circleName: 'حلقة نافع',
-    studentId: 10,
-    studentName: 'أحمد',
-    date: '2026-12-30',
-    text: 'متابعة الحفظ',
-    authorName: 'الأستاذ سامر',
-    authorRole: 'أستاذ',
-  });
-  InternalNotesStore.add({
-    circleId: 2,
-    circleName: 'حلقة حفص',
-    studentId: 20,
-    studentName: 'بلال',
-    date: '2026-12-30',
-    text: 'غياب متكرر',
-    authorName: 'الإدارة',
-    authorRole: 'مدير',
-  });
+test('student-notes parsers, Levantine timestamps, cache rules, and AdminApi endpoints', async () => {
+  assert.equal(STUDENT_NOTE_MAX_LENGTH, 4000);
+  const sampleNote = {
+    id: 42,
+    student: { id: 123, name: 'أحمد' },
+    text: 'يحتاج متابعة الحفظ',
+    created_at: '2026-11-24T08:00:00+00:00',
+    updated_at: '2026-11-24T08:05:00+00:00',
+    created_by: 'teacher1',
+    edited_by: 'admin',
+    can_edit: true,
+  };
+  const parsed = parseStudentNoteItem(sampleNote);
+  assert.equal(parsed.id, 42);
+  assert.equal(parsed.studentId, 123);
+  assert.equal(parsed.studentName, 'أحمد');
+  assert.equal(parsed.createdBy, 'teacher1');
+  assert.equal(parsed.editedBy, 'admin');
+  assert.equal(parsed.canEdit, true);
 
-  assert.equal(InternalNotesStore.list().length, 2);
-  assert.equal(InternalNotesStore.list([1]).length, 1);
-  assert.equal(InternalNotesStore.listForStudent(10).length, 1);
-  assert.equal(InternalNotesStore.countsByStudent(1)[10], 1);
+  const page = parseStudentNotesPage({
+    ok: true,
+    notes: [sampleNote],
+    page: 1,
+    pages: 2,
+    total: 26,
+  });
+  assert.equal(page.notes.length, 1);
+  assert.equal(page.page, 1);
+  assert.equal(page.pages, 2);
+  assert.equal(page.total, 26);
 
-  InternalNotesStore.remove(n1.id);
-  assert.equal(InternalNotesStore.listForStudent(10).length, 0);
-  assert.equal(InternalNotesStore.list().length, 1);
+  assert.match(prettyDateTime('2026-11-24T08:00:00+00:00'), /تشرين الثاني/);
+  assert.equal(shouldCachePath('student-notes/'), true);
+  assert.ok(getInvalidationPrefixes('student-notes/add/').includes('student-notes/'));
+  assert.ok(getInvalidationPrefixes('student-notes/42/update/').includes('student-notes/'));
+  assert.ok(getInvalidationPrefixes('student-notes/42/delete/').includes('student-notes/'));
+
+  const origFetch = globalThis.fetch;
+  const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const calls: { url: string; method: string; auth: string | null; body: string | null }[] = [];
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const url = String(input);
+    calls.push({
+      url,
+      method: init?.method ?? 'GET',
+      auth: headers.get('Authorization'),
+      body: typeof init?.body === 'string' ? init.body : null,
+    });
+    if (url.includes('/student-notes/add/')) {
+      return new Response(JSON.stringify({ ok: true, note: sampleNote }), { status: 200 });
+    }
+    if (url.includes('/student-notes/42/update/')) {
+      return new Response(
+        JSON.stringify({ ok: true, note: { ...sampleNote, text: 'تحسن في الحفظ هذا الأسبوع', edited_by: 'admin' } }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('/student-notes/42/delete/')) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true, notes: [sampleNote], page: 1, pages: 1, total: 1 }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await clearOfflineCache();
+    const api = new AdminApi('https://notes-test.example', 'tok-notes');
+    const list = await api.studentNotes({ studentId: 123, page: 1 });
+    assert.equal(list.notes.length, 1);
+    assert.equal(calls[0].method, 'GET');
+    assert.equal(calls[0].auth, 'Bearer tok-notes');
+    assert.equal(calls[0].url, 'https://notes-test.example/api/app/v1/student-notes/?student_id=123&page=1');
+
+    const added = await api.addStudentNote(123, '  يحتاج متابعة الحفظ  ');
+    assert.equal(added.id, 42);
+    assert.equal(calls[1].method, 'POST');
+    assert.equal(calls[1].url, 'https://notes-test.example/api/app/v1/student-notes/add/');
+    assert.deepEqual(JSON.parse(calls[1].body ?? '{}'), { student_id: 123, text: 'يحتاج متابعة الحفظ' });
+
+    const updated = await api.updateStudentNote(42, 'تحسن في الحفظ هذا الأسبوع');
+    assert.equal(updated.text, 'تحسن في الحفظ هذا الأسبوع');
+    assert.equal(calls[2].url, 'https://notes-test.example/api/app/v1/student-notes/42/update/');
+    assert.deepEqual(JSON.parse(calls[2].body ?? '{}'), { text: 'تحسن في الحفظ هذا الأسبوع' });
+
+    await api.deleteStudentNote(42);
+    assert.equal(calls[3].url, 'https://notes-test.example/api/app/v1/student-notes/42/delete/');
+    assert.deepEqual(JSON.parse(calls[3].body ?? '{}'), {});
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origNav) Object.defineProperty(globalThis, 'navigator', origNav);
+    await clearOfflineCache();
+  }
 });
 
 test('extractJoinedPhoneInfo matches joined phone digits against student.phones', () => {

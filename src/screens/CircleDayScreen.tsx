@@ -8,16 +8,14 @@ import {
   Download,
   Mic,
   StickyNote,
-  Trash2,
   UserCheck,
   Users,
 } from 'lucide-react';
-import { CircleSummary, canExportFiles } from '../core/appModels';
+import { CircleSummary, STUDENT_NOTE_MAX_LENGTH, StudentNoteItem, canExportFiles } from '../core/appModels';
 import { useAuth } from '../core/auth';
-import { InternalNote, InternalNotesStore } from '../core/internalNotes';
 import { PendingQueue } from '../core/pendingQueue';
 import { subscribeSyncCompleted } from '../core/sync';
-import { addDays, errText, isoDate, isOfflineError, openDatePicker, parseIsoDate, prettyDate, prettyIso, sameDay, today } from '../core/util';
+import { addDays, errText, isoDate, isOfflineError, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
 import {
   ATT_STATUS_LABEL,
   ATT_STATUS_ORDER,
@@ -30,6 +28,7 @@ import {
 import { useFeedback } from '../components/Feedback';
 import { RecitationSheet } from '../components/RecitationSheet';
 import { StatusPills } from '../components/StatusPills';
+import { StudentNotesList } from '../components/StudentNotesList';
 import {
   AppCard,
   CountChip,
@@ -40,6 +39,7 @@ import {
   PageHeader,
   SectionTitle,
   SlowServerBanner,
+  Spinner,
   inputClass,
 } from '../components/ui';
 import { WeekStrip } from '../components/WeekStrip';
@@ -71,56 +71,110 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
   const [reciting, setReciting] = useState<StudentRow | null>(null);
   const [noteStudent, setNoteStudent] = useState<StudentRow | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
-  const [noteCounts, setNoteCounts] = useState<Record<number, number>>(() =>
-    InternalNotesStore.countsByStudent(circle.id),
-  );
-  const [studentNotes, setStudentNotes] = useState<InternalNote[]>([]);
+  const [noteCounts, setNoteCounts] = useState<Record<number, number>>({});
+  const [studentNotes, setStudentNotes] = useState<StudentNoteItem[]>([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesPage, setNotesPage] = useState(1);
+  const [notesPages, setNotesPages] = useState(1);
+  const [notesTotal, setNotesTotal] = useState(0);
+  const [notesError, setNotesError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [loadedCircles, setLoadedCircles] = useState<CircleSummary[]>(propCircles ?? []);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const genRef = useRef(0);
   const hasSheetRef = useRef(false);
 
-  useEffect(() => {
-    const sync = () => {
-      setNoteCounts(InternalNotesStore.countsByStudent(circle.id));
-      if (noteStudent) {
-        setStudentNotes(InternalNotesStore.listForStudent(noteStudent.id));
+  const loadNoteCounts = useCallback(async () => {
+    if (!api) return;
+    try {
+      const page = await api.studentNotes({ page: 1 });
+      const counts: Record<number, number> = {};
+      for (const n of page.notes) {
+        counts[n.studentId] = (counts[n.studentId] ?? 0) + 1;
       }
-    };
-    sync();
-    return InternalNotesStore.subscribe(sync);
-  }, [circle.id, noteStudent]);
+      setNoteCounts(counts);
+    } catch {
+      // optional badge enhancement
+    }
+  }, [api]);
+
+  const fetchStudentNotes = useCallback(
+    async (studentId: number, page = 1, append = false) => {
+      if (!api) return;
+      setNotesLoading(true);
+      setNotesError(null);
+      try {
+        const res = await api.studentNotes({ studentId, page });
+        setStudentNotes((prev) => (append ? [...prev, ...res.notes] : res.notes));
+        setNotesPage(res.page);
+        setNotesPages(res.pages);
+        setNotesTotal(res.total);
+        setNoteCounts((prev) => ({ ...prev, [studentId]: res.total }));
+      } catch (e) {
+        setNotesError(errText(e));
+      } finally {
+        setNotesLoading(false);
+      }
+    },
+    [api],
+  );
 
   const openNotesModal = (row: StudentRow) => {
     setNoteStudent(row);
     setNoteDraft('');
-    setStudentNotes(InternalNotesStore.listForStudent(row.id));
+    setStudentNotes([]);
+    setNotesPage(1);
+    setNotesPages(1);
+    setNotesTotal(0);
+    setNotesError(null);
+    void fetchStudentNotes(row.id, 1, false);
   };
 
-  const handleSaveInternalNote = () => {
-    if (!noteStudent) return;
+  const handleSaveInternalNote = async () => {
+    if (!noteStudent || !api || notesSaving) return;
     const text = noteDraft.trim();
     if (!text) {
       toast('أدخل نص الملاحظة أولاً.');
       return;
     }
+    if (text.length > STUDENT_NOTE_MAX_LENGTH) {
+      toast(`الحد الأقصى للملاحظة هو ${STUDENT_NOTE_MAX_LENGTH} حرف.`);
+      return;
+    }
+    setNotesSaving(true);
     try {
-      InternalNotesStore.add({
-        circleId: circle.id,
-        circleName: circle.name,
-        studentId: noteStudent.id,
-        studentName: noteStudent.name,
-        date: dateIso,
-        text,
-        authorName: user?.name || user?.username || 'الأستاذ',
-        authorRole: user?.roleLabel || '',
+      const created = await api.addStudentNote(noteStudent.id, text);
+      setStudentNotes((prev) => [created, ...prev]);
+      setNotesTotal((t) => {
+        const nextTotal = t + 1;
+        setNoteCounts((prev) => ({ ...prev, [noteStudent.id]: nextTotal }));
+        return nextTotal;
       });
       setNoteDraft('');
       toast('تم حفظ الملاحظة الداخلية (لا تظهر في التقارير).');
     } catch (e) {
       toast(errText(e));
+    } finally {
+      setNotesSaving(false);
     }
+  };
+
+  const handleUpdateNote = async (noteId: number, text: string) => {
+    if (!api) return;
+    const updated = await api.updateStudentNote(noteId, text);
+    setStudentNotes((prev) => prev.map((n) => (n.id === noteId ? updated : n)));
+  };
+
+  const handleDeleteNote = async (noteId: number) => {
+    if (!api || !noteStudent) return;
+    await api.deleteStudentNote(noteId);
+    setStudentNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setNotesTotal((t) => {
+      const nextTotal = Math.max(0, t - 1);
+      setNoteCounts((prev) => ({ ...prev, [noteStudent.id]: nextTotal }));
+      return nextTotal;
+    });
   };
 
   const allCircles = propCircles && propCircles.length > 0 ? propCircles : loadedCircles;
@@ -177,13 +231,14 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
         setSheet(s);
         setLoading(false);
         setError(null);
+        void loadNoteCounts();
       } catch (e) {
         if (gen !== genRef.current) return;
         setLoading(false);
         if (!silent || !hasSheetRef.current) setError(errText(e));
       }
     },
-    [api, circle.id, dateIso],
+    [api, circle.id, dateIso, loadNoteCounts],
   );
 
   useEffect(() => {
@@ -585,11 +640,12 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
       {noteStudent && (
         <Modal
           title={`ملاحظات داخلية — ${noteStudent.name}`}
-          onClose={() => setNoteStudent(null)}
+          onClose={() => !notesSaving && setNoteStudent(null)}
           footer={
             <div className="flex items-center justify-end gap-2 w-full">
               <button
                 type="button"
+                disabled={notesSaving}
                 onClick={() => setNoteStudent(null)}
                 className="px-3 py-2 rounded-lg text-xs text-muted hover:bg-bg-alt cursor-pointer"
               >
@@ -597,10 +653,12 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
               </button>
               <button
                 type="button"
+                disabled={notesSaving || !noteDraft.trim()}
                 onClick={handleSaveInternalNote}
-                className="px-4 py-2 rounded-lg text-xs font-bold bg-primary text-white hover:bg-primary-dark cursor-pointer"
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-primary text-white hover:bg-primary-dark disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
               >
-                حفظ الملاحظة
+                {notesSaving && <Spinner className="w-3.5 h-3.5 border-white/40 border-t-white" />}
+                <span>حفظ الملاحظة</span>
               </button>
             </div>
           }
@@ -610,12 +668,19 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
               ملاحظة داخلية بين الأستاذ والإدارة فقط — تظهر في الصفحة الرئيسية ولا تظهر في تقارير الطلاب إطلاقاً.
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="internal-note-input" className="block text-xs font-bold text-primary-dark">
-                إضافة ملاحظة جديدة ({prettyIso(dateIso)})
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="internal-note-input" className="text-xs font-bold text-primary-dark">
+                  إضافة ملاحظة جديدة
+                </label>
+                <span dir="ltr" className="text-[11px] text-muted tabular-nums">
+                  {noteDraft.length}/{STUDENT_NOTE_MAX_LENGTH}
+                </span>
+              </div>
               <textarea
                 id="internal-note-input"
                 rows={3}
+                maxLength={STUDENT_NOTE_MAX_LENGTH}
+                disabled={notesSaving}
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
                 placeholder="مثال: يحتاج متابعة في الحفظ أو تواصل مع ولي الأمر…"
@@ -623,36 +688,31 @@ export const CircleDayScreen: React.FC<CircleDayScreenProps> = ({
               />
             </div>
 
-            {studentNotes.length > 0 && (
-              <div className="space-y-2 pt-1 border-t border-accent-light">
-                <div className="text-xs font-bold text-muted">الملاحظات المسجّلة ({studentNotes.length})</div>
-                <div className="space-y-1.5 max-h-52 overflow-y-auto">
-                  {studentNotes.map((n) => (
-                    <div
-                      key={n.id}
-                      className="rounded-xl bg-bg-alt border border-accent-light p-2.5 flex items-start justify-between gap-2"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap">{n.text}</p>
-                        <div className="text-[11px] text-muted">
-                          {n.authorName}
-                          {n.authorRole ? ` (${n.authorRole})` : ''} • {prettyIso(n.date)}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => InternalNotesStore.remove(n.id)}
-                        title="حذف الملاحظة"
-                        aria-label="حذف الملاحظة الداخلية"
-                        className="w-7 h-7 rounded-lg flex items-center justify-center text-error hover:bg-error-bg shrink-0 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+            <div className="space-y-2 pt-1 border-t border-accent-light">
+              <div className="text-xs font-bold text-muted">
+                الملاحظات المسجّلة ({notesTotal})
               </div>
-            )}
+              {notesError ? (
+                <ErrorRetry message={notesError} onRetry={() => fetchStudentNotes(noteStudent.id, 1, false)} />
+              ) : notesLoading && studentNotes.length === 0 ? (
+                <div className="py-4 flex justify-center">
+                  <Spinner className="w-5 h-5" />
+                </div>
+              ) : studentNotes.length === 0 ? (
+                <p className="text-xs text-muted py-2 text-center">لا توجد ملاحظات مسجّلة لهذا الطالب بعد.</p>
+              ) : (
+                <div className="max-h-60 overflow-y-auto">
+                  <StudentNotesList
+                    notes={studentNotes}
+                    hasMore={notesPage < notesPages}
+                    loadingMore={notesLoading}
+                    onLoadMore={() => fetchStudentNotes(noteStudent.id, notesPage + 1, true)}
+                    onUpdate={handleUpdateNote}
+                    onDelete={handleDeleteNote}
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </Modal>
       )}

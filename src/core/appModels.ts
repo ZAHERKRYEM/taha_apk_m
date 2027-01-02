@@ -531,4 +531,50 @@ export function parseDailyReport(j: JsonMap): DailyReportData {
   };
 }
 
+// ── ملاحظات الطلاب الداخلية (/api/app/v1/student-notes/) ──
+export const STUDENT_NOTE_MAX_LENGTH = 4000;
+
+export interface StudentNoteItem {
+  id: number;
+  studentId: number;
+  studentName: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  editedBy: string;
+  canEdit: boolean;
+}
+
+export interface StudentNotesPage {
+  notes: StudentNoteItem[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+export function parseStudentNoteItem(j: JsonMap): StudentNoteItem {
+  const s = j.student && typeof j.student === 'object' ? (j.student as JsonMap) : {};
+  return {
+    id: asInt(j.id),
+    studentId: asInt(s.id ?? j.student_id),
+    studentName: asStr(s.name ?? j.student_name),
+    text: asStr(j.text),
+    createdAt: asStr(j.created_at),
+    updatedAt: asStr(j.updated_at),
+    createdBy: asStr(j.created_by),
+    editedBy: asStr(j.edited_by),
+    canEdit: j.can_edit === true,
+  };
+}
+
+export function parseStudentNotesPage(j: JsonMap): StudentNotesPage {
+  const notes = asArr(j.notes).map(parseStudentNoteItem);
+  const page = Math.max(1, asInt(j.page) || 1);
+  const pages = Math.max(1, asInt(j.pages) || 1);
+  const total = typeof j.total === 'number' && Number.isFinite(j.total) ? Math.max(0, Math.trunc(j.total)) : notes.length;
+  return { notes, page, pages, total };
+}
+
+
 

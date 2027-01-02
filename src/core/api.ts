@@ -21,6 +21,8 @@ import {
   PhoneEntry,
   PhonePreviewResult,
   SabrItem,
+  StudentNoteItem,
+  StudentNotesPage,
   StudentProfile,
   StudentsPage,
   WhatsappAbsentConfirmResult,
@@ -32,6 +34,8 @@ import {
   parsePhoneEntry,
   parsePhonePreview,
   parseSabrItem,
+  parseStudentNoteItem,
+  parseStudentNotesPage,
   parseStudentProfile,
   parseStudentsPage,
   parseWhatsappAbsentConfirmResult,
@@ -982,5 +986,38 @@ export class AdminApi {
       },
       `stats-${opts.from ?? 'report'}-${opts.to ?? ''}.pdf`.replace('--.', '.'),
     );
+  }
+
+  // ── ملاحظات الطلاب الداخلية ──
+  async studentNotes(
+    opts?: { studentId?: number | null; page?: number },
+    getOpts?: GetOptions,
+  ): Promise<StudentNotesPage> {
+    const query: Record<string, string | undefined> = {};
+    if (opts?.studentId != null) query.student_id = String(opts.studentId);
+    if (opts?.page != null && opts.page > 0) query.page = String(opts.page);
+    const body = await this.get('student-notes/', query, getOpts);
+    return parseStudentNotesPage(body);
+  }
+
+  async addStudentNote(studentId: number, text: string): Promise<StudentNoteItem> {
+    const body = await this.post('student-notes/add/', {
+      student_id: studentId,
+      text: text.trim(),
+    });
+    const noteObj = body.note && typeof body.note === 'object' ? (body.note as JsonMap) : body;
+    return parseStudentNoteItem(noteObj);
+  }
+
+  async updateStudentNote(noteId: number, text: string): Promise<StudentNoteItem> {
+    const body = await this.post(`student-notes/${noteId}/update/`, {
+      text: text.trim(),
+    });
+    const noteObj = body.note && typeof body.note === 'object' ? (body.note as JsonMap) : body;
+    return parseStudentNoteItem(noteObj);
+  }
+
+  async deleteStudentNote(noteId: number): Promise<void> {
+    await this.post(`student-notes/${noteId}/delete/`);
   }
 }

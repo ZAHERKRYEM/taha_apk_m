@@ -63,6 +63,16 @@ export function prettyIso(iso: string): string {
   return prettyDate(new Date(parts[0], parts[1] - 1, parts[2]));
 }
 
+export function prettyDateTime(iso: string): string {
+  if (!iso) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return prettyIso(iso);
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} · ${hh}:${mm}`;
+}
+
 export function errText(e: unknown): string {
   return e instanceof ApiException ? e.message : 'حدث خطأ غير متوقع — حاول مجدداً.';
 }

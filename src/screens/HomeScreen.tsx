@@ -15,20 +15,19 @@ import {
   Hourglass,
   RefreshCw,
   StickyNote,
-  Trash2,
   UserX,
   Users,
 } from 'lucide-react';
-import { CircleSummary, canExportFiles, isTeacherRole, roleScopedLabels } from '../core/appModels';
+import { CircleSummary, StudentNoteItem, canExportFiles, isTeacherRole, roleScopedLabels } from '../core/appModels';
 import { useAuth } from '../core/auth';
 import { computeDashboardMetrics, getFirstActionableCircle, statusBreakdownEntries } from '../core/dashboard';
-import { InternalNote, InternalNotesStore } from '../core/internalNotes';
 import { PendingQueue } from '../core/pendingQueue';
 import { GeneralStats } from '../core/statsModels';
 import { subscribeSyncCompleted } from '../core/sync';
-import { addDays, errText, isoDate, openDatePicker, parseIsoDate, prettyDate, prettyIso, sameDay, today } from '../core/util';
+import { addDays, errText, isoDate, openDatePicker, parseIsoDate, prettyDate, sameDay, today } from '../core/util';
 import { StudentsSheet } from '../models';
 import { useFeedback } from '../components/Feedback';
+import { StudentNotesList } from '../components/StudentNotesList';
 import { AppCard, EmptyState, ErrorRetry, LoadingView, SlowServerBanner } from '../components/ui';
 
 type NavTab = 'home' | 'daily' | 'students' | 'absentees' | 'stats' | 'more';
@@ -57,7 +56,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
   const [pendingCount, setPendingCount] = useState(PendingQueue.getCount());
   const [showIncomplete, setShowIncomplete] = useState(true);
   const [showAllCircles, setShowAllCircles] = useState(true);
-  const [internalNotes, setInternalNotes] = useState<InternalNote[]>(() => InternalNotesStore.list());
+  const [internalNotes, setInternalNotes] = useState<StudentNoteItem[]>([]);
+  const [notesPage, setNotesPage] = useState(1);
+  const [notesPages, setNotesPages] = useState(1);
+  const [notesTotal, setNotesTotal] = useState(0);
+  const [notesLoadingMore, setNotesLoadingMore] = useState(false);
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const genRef = useRef(0);
@@ -69,17 +72,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
   const isToday = sameDay(selectedDate, todayDate);
 
   useEffect(() => PendingQueue.subscribe(setPendingCount), []);
-  useEffect(() => {
-    const syncNotes = () => setInternalNotes(InternalNotesStore.list());
-    syncNotes();
-    return InternalNotesStore.subscribe(syncNotes);
-  }, []);
 
-  const visibleNotes = useMemo(() => {
-    if (circles.length === 0) return internalNotes;
-    const allowed = new Set(circles.map((c) => c.id));
-    return internalNotes.filter((n) => allowed.has(n.circleId));
-  }, [internalNotes, circles]);
+  const handleLoadMoreNotes = async () => {
+    if (!api || notesLoadingMore || notesPage >= notesPages) return;
+    setNotesLoadingMore(true);
+    try {
+      const res = await api.studentNotes({ page: notesPage + 1 });
+      setInternalNotes((prev) => [...prev, ...res.notes]);
+      setNotesPage(res.page);
+      setNotesPages(res.pages);
+      setNotesTotal(res.total);
+    } catch (e) {
+      toast(errText(e));
+    } finally {
+      setNotesLoadingMore(false);
+    }
+  };
+
+  const handleUpdateHomeNote = async (noteId: number, text: string) => {
+    if (!api) return;
+    const updated = await api.updateStudentNote(noteId, text);
+    setInternalNotes((prev) => prev.map((n) => (n.id === noteId ? updated : n)));
+  };
+
+  const handleDeleteHomeNote = async (noteId: number) => {
+    if (!api) return;
+    await api.deleteStudentNote(noteId);
+    setInternalNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setNotesTotal((t) => Math.max(0, t - 1));
+  };
 
   const load = useCallback(
     async (isRefresh = false) => {
@@ -135,6 +156,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
             })
             .catch(() => {});
         }
+
+        // Load internal teacher-admin notes (newest first, up to 25 per page)
+        api
+          .studentNotes({ page: 1 }, getOpts)
+          .then((res) => {
+            if (gen !== genRef.current) return;
+            setInternalNotes(res.notes);
+            setNotesPage(res.page);
+            setNotesPages(res.pages);
+            setNotesTotal(res.total);
+          })
+          .catch(() => {});
       } catch (e) {
         if (gen !== genRef.current) return;
         setLoading(false);
@@ -269,7 +302,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
         </AppCard>
       )}
 
-      {visibleNotes.length > 0 && (
+      {internalNotes.length > 0 && (
         <AppCard className="mb-4 border-warning/50 bg-warning-bg/50 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -278,40 +311,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenCircle, onNavigate
               </span>
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-primary-deep truncate">
-                  ملاحظات داخلية على الطلاب ({visibleNotes.length})
+                  ملاحظات داخلية على الطلاب ({notesTotal})
                 </h2>
                 <p className="text-[11px] text-muted">خاصة بين الأستاذ والإدارة — لا تظهر في التقارير</p>
               </div>
             </div>
           </div>
-          <div className="space-y-1.5 max-h-60 overflow-y-auto">
-            {visibleNotes.map((n) => (
-              <div
-                key={n.id}
-                className="rounded-xl bg-white border border-accent-light px-3 py-2 flex items-start justify-between gap-2"
-              >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                    <span className="text-xs font-bold text-primary-deep">{n.studentName}</span>
-                    {n.circleName && <span className="text-[11px] text-muted">• {n.circleName}</span>}
-                  </div>
-                  <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap">{n.text}</p>
-                  <div className="text-[11px] text-muted">
-                    {n.authorName}
-                    {n.authorRole ? ` (${n.authorRole})` : ''} • {prettyIso(n.date)}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => InternalNotesStore.remove(n.id)}
-                  title="إزالة الملاحظة"
-                  aria-label={`حذف ملاحظة ${n.studentName}`}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-muted hover:text-error hover:bg-error-bg shrink-0 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+          <div className="max-h-72 overflow-y-auto">
+            <StudentNotesList
+              notes={internalNotes}
+              showStudentName
+              compact
+              hasMore={notesPage < notesPages}
+              loadingMore={notesLoadingMore}
+              onLoadMore={handleLoadMoreNotes}
+              onUpdate={handleUpdateHomeNote}
+              onDelete={handleDeleteHomeNote}
+            />
           </div>
         </AppCard>
       )}
